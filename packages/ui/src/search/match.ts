@@ -2,7 +2,7 @@
 // ignoring case and accents, and the links in the conversations it holds.
 
 import type { Transcript, TranscriptItem } from "@clawtrate/core";
-import { fold } from "@clawtrate/engine/fold";
+import { fold, holdsWords, wordsIn } from "@clawtrate/engine/fold";
 import { withoutSaidErrors } from "../live.ts";
 
 /** A name folded for matching, with where in the name each folded character starts and ends. */
@@ -33,6 +33,17 @@ export function findIn(text: string, query: string): [number, number] | null {
   const index = name.text.indexOf(q);
   if (index < 0) return null;
   return [name.from[index]!, name.to[index + q.length - 1]!];
+}
+
+/**
+ * `findIn` for what a person named, such as a bot or a task: a name that holds the words apart is
+ * found too, by where the longest of them is. Not for a sentence, which holds most short words.
+ */
+export function findNamed(name: string, query: string): [number, number] | null {
+  const at = findIn(name, query);
+  if (at || !holdsWords(name, query)) return at;
+  const longest = wordsIn(query).sort((a, b) => b.length - a.length)[0]!;
+  return findIn(name, longest);
 }
 
 /** A letter or digit: what a whole word doesn't run on into. */

@@ -51,6 +51,13 @@ describe("#4659: a weekly limit's words", () => {
       expect(tokensTyped(refused), refused).toBeNull();
   });
 
+  it("#9408: a digit added to a grouped number, or taken from it, gives the number it shows", () => {
+    expect(tokensTyped("5,000,0000")).toBe(50_000_000);
+    expect(tokensTyped("5,000,00")).toBe(500_000);
+    expect(tokensTyped("50,000,000")).toBe(50_000_000);
+    expect(tokensTyped(",000")).toBeNull();
+  });
+
   it("#4659: a one-week limit is over when the engine's week turns, or this clock without it", () => {
     const once = { weekLimit: limit(4000, { until: NEXT }) };
     expect(limitNow(once, week(), NEXT + 1)).toBe(once.weekLimit);

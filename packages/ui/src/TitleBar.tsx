@@ -21,6 +21,10 @@ import {
 import { versionLabel } from "./version-label.ts";
 import { ConfirmMove, ConfirmRestart, EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
+import { ThisMacButton } from "./ThisMacUpdate.tsx";
+import { thisMacFace, thisMacWords, useThisMacUpdate } from "./this-mac-update.ts";
+import { PanelBoundary } from "./PanelBoundary.tsx";
+import type { ThisMacUpdates } from "@clawtrate/core";
 import "./styles/titlebar.css";
 
 type Reading = ReturnType<typeof useDesktopUpdateSnapshot>;
@@ -238,18 +242,51 @@ function UpdatePanel({
  * Restarting the app can't be pressed. Every other state opens Updates. Restart asks first only
  * while something unsent would be lost: a message, a file or a passage.
  */
-export function UpdateButton({
-  reading,
-  waitingMessages,
-  onOpenUpdates,
-  round = false,
-}: {
+export function UpdateButton(props: UpdateButtonProps) {
+  const today = <TodayUpdateButton {...props} />;
+  if (!props.reading.host.thisMac) return props.onlyThisMac ? null : today;
+  // A new panel that breaks must not take the way to update with it.
+  return (
+    <PanelBoundary instead={today}>
+      <ThisMacOrToday {...props} />
+    </PanelBoundary>
+  );
+}
+
+function ThisMacOrToday(props: UpdateButtonProps) {
+  const { host, snapshot } = props.reading;
+  const mac = useThisMacUpdate(host.thisMac);
+  if (mac?.update && thisMacFace(mac.update))
+    return (
+      <ThisMacButton
+        mac={mac}
+        host={host}
+        snapshot={snapshot}
+        waitingMessages={props.waitingMessages}
+        onOpenUpdates={() => props.onOpenUpdates()}
+        round={props.round ?? false}
+      />
+    );
+  return props.onlyThisMac ? null : <TodayUpdateButton {...props} />;
+}
+
+type UpdateButtonProps = {
   reading: Reading;
   waitingMessages: string;
   onOpenUpdates: (row?: "update-changes") => void;
   /** The one-pane form: an icon, its words in the tooltip and the name. */
   round?: boolean;
-}) {
+  /** Only this Mac's update from chat, nothing where the host has none. */
+  onlyThisMac?: boolean;
+};
+
+/** Today's button and panel, where the host doesn't update this Mac from chat. */
+function TodayUpdateButton({
+  reading,
+  waitingMessages,
+  onOpenUpdates,
+  round = false,
+}: UpdateButtonProps) {
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -393,6 +430,21 @@ export function UpdateButton({
  * which opens with them.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
+  const today = <Announcer reading={reading} />;
+  if (!reading.host.thisMac) return today;
+  // Words that can't be read must not take the rest of the window with them.
+  return (
+    <PanelBoundary instead={today}>
+      <Announcer reading={reading} thisMac={reading.host.thisMac} />
+    </PanelBoundary>
+  );
+}
+
+function Announcer({ reading, thisMac }: { reading: Reading; thisMac?: ThisMacUpdates }) {
+  const mac = useThisMacUpdate(thisMac);
+  const face = mac?.update ? thisMacFace(mac.update) : null;
+  // While this Mac updates, its step as the panel names it: once a step, not once a megabyte.
+  const step = mac?.update && face && face !== "ready" ? thisMacWords(mac.update).title : null;
   const entry = updateEntry(
     reading.snapshot,
     reading.pending,
@@ -403,7 +455,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
     reading.computer,
   );
   // An engine's words are the same until its state or its computer changes.
-  const now = entry ? (entry.full ?? entry.state) : null;
+  const now = step ?? (entry ? (entry.full ?? entry.state) : null);
   const refused = reading.fromTitleBar && !reading.working ? reading.message : null;
   const [said, setSaid] = useState<{ of: string | null; text: string; refusal?: true }>({
     of: now,
@@ -412,7 +464,7 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   if (said.of !== now)
     setSaid({
       of: now,
-      text: entry ? (entry.full ?? entry.name.replace(/\. Open Updates$/, "")) : "",
+      text: step ?? (entry ? (entry.full ?? entry.name.replace(/\. Open Updates$/, "")) : ""),
     });
   // Emptied for the next restart, so the same reason is said again.
   else if (said.refusal && !refused) setSaid({ of: now, text: "" });

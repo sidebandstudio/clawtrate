@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { guardMarks, mark, quotedName } from "@clawtrate/agents";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import { joinParts, turnParts } from "../bots/index.ts";
-import { readReferenceFile } from "../bots/references.ts";
+import { namedToBot, readReferenceFile } from "../bots/references.ts";
 import type { EngineRecord } from "../record.ts";
 import { LANGUAGE_RULE } from "../rules.ts";
 import { when } from "../situation.ts";
@@ -138,10 +138,10 @@ function filesText(record: EngineRecord, folder: string, botId: string, bytes: n
         // Changed or gone since they gave it: it is not theirs now.
       }
     }
-    if (text === undefined) left.push(name);
+    if (text === undefined) left.push(namedToBot(name));
     else {
       room -= size;
-      shown.push(`File: ${name}\n\n${text.trim()}`);
+      shown.push(`File: ${namedToBot(name)}\n\n${text.trim()}`);
     }
   }
   return [

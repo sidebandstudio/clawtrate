@@ -44,9 +44,20 @@ function setUp(
     get: (key: string) => settings.get(key) ?? null,
     set: settings.set.bind(settings),
   };
+  let held: Promise<void> | null = null;
   const call = async (kind: string, payload: Record<string, unknown>) => {
     calls.push({ kind, payload });
+    await held;
     return null;
+  };
+  /** The engine still does what it is told, and its answers wait for what this returns. */
+  const holdAnswers = () => {
+    let answer!: () => void;
+    held = new Promise((done) => (answer = done));
+    return () => {
+      held = null;
+      answer();
+    };
   };
   const onShell = (listener: () => void) => (shells.add(listener), () => shells.delete(listener));
   const removed = new Set<string>();
@@ -57,7 +68,7 @@ function setUp(
   const push = createPush(host, { bot, call, store, onShell }, kept, engineId);
   const sets = () => calls.filter(({ kind }) => kind === "device.push.set").map((c) => c.payload);
   const shell = () => shells.forEach((listener) => listener());
-  return { push, store, sets, shell, removed, system: host.system };
+  return { push, store, calls, sets, shell, removed, holdAnswers, system: host.system };
 }
 
 function alerts() {
@@ -204,6 +215,25 @@ it("#7632: local approval notes follow the kept ends, including a coded bot, and
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("#9388: notifications switched off, on and off again before the first answer end up off", async () => {
+  const { push, store, calls, sets, holdAnswers } = setUp();
+  store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, status: "connected" },
+  }));
+  push.connected();
+  await vi.waitFor(() => expect(sets()).toHaveLength(1));
+  const answer = holdAnswers();
+  push.setDevice(false);
+  await vi.waitFor(() => expect(calls.at(-1)!.kind).toBe("device.push.clear"));
+  push.setDevice(true);
+  await vi.waitFor(() => expect(sets()).toHaveLength(2));
+  answer();
+  await new Promise((done) => setTimeout(done, 0));
+  push.setDevice(false);
+  await vi.waitFor(() => expect(calls.at(-1)!.kind).toBe("device.push.clear"));
 });
 
 describe("F-789: notifications by kind on iPhone", () => {

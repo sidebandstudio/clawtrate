@@ -1271,6 +1271,11 @@ export function boxQuestion(
   return mode === "hold" && answers !== null && !answers.questions[0]?.secret ? answers.id : null;
 }
 
+/** Under a waiting message that nothing else holds. `runsHeld`: the engine is updating. */
+export const queuedWords = (runsHeld: boolean) =>
+  runsHeld ? "Sends after the update" : "Sends when it's done";
+export const pausedOnTeam = (bot: string) => `${bot} is paused on this team. Sends after Resume.`;
+
 /** The Send button's name: what it will do. */
 export function sendName(mode: SendMode): string {
   switch (mode) {

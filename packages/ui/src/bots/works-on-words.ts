@@ -6,6 +6,7 @@ import {
   type AccountsState,
   type Bot,
   type ClawtrateBridge,
+  type ClawtrateState,
   type ConnectionState,
   type GatewayAccount,
   type MeantFor,
@@ -208,6 +209,12 @@ export function waitingComputer(
     return { label: canEdit ? WORKS_ON_WORDS.removed : WORKS_ON_WORDS.cannotEdit, removed: true };
   return undefined;
 }
+
+/** The bot of a chat in its list. The engine's key for a chat doesn't name its bot. */
+export const botOfChat = <B extends Pick<Bot, "id">>(
+  { bots, tasksByBot }: { bots: readonly B[]; tasksByBot: ClawtrateState["tasksByBot"] },
+  taskKey: string,
+): B | undefined => bots.find((each) => tasksByBot[each.id]?.some((task) => task.key === taskKey));
 
 /**
  * What a waiting message asks that can't run on what it was sent for, and what its Send takes: what

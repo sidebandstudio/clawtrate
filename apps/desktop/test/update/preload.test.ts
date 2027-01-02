@@ -92,3 +92,47 @@ it("#8164: the list change event carries no computer data and stops on unsubscri
     vi.resetModules();
   }
 });
+
+it("#9097: this Mac's update is offered only with chat updates on, and sends only what it declares", async () => {
+  const load = async (on: boolean) => {
+    vi.resetModules();
+    const events = new EventEmitter();
+    const invoke = vi.fn(async () => null);
+    const expose = vi.fn();
+    vi.doMock("electron", () => ({
+      ipcRenderer: Object.assign(events, { invoke }),
+      contextBridge: { exposeInMainWorld: expose },
+    }));
+    vi.doMock("../../src/main/chat-updates.ts", () => ({ CHAT_UPDATES: on }));
+    await import("../../src/preload/index.ts");
+    const api: DesktopHostApi = expose.mock.calls[0]![1];
+    return { events, invoke, updates: api.desktopUpdates };
+  };
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  try {
+    expect((await load(false)).updates).not.toHaveProperty("thisMac");
+    const { events, invoke, updates } = await load(true);
+    const mac = updates.thisMac!;
+    await (mac.update as (...args: unknown[]) => unknown)("a|", { now: true, path: "/x" }, "more");
+    expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:this-mac:update", "a|", {
+      now: true,
+    });
+    await mac.stop();
+    expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:this-mac:stop");
+    await (mac.openDownloadPage as (...args: unknown[]) => unknown)("https://elsewhere.example/");
+    expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:this-mac:download-page");
+    invoke.mockRejectedValueOnce(new Error("no handler"));
+    expect(await mac.get()).toBeNull();
+    const listener = vi.fn();
+    const stop = mac.subscribe(listener);
+    events.emit("clawtrate:update:this-mac-changed", {}, { revision: 1 });
+    stop();
+    events.emit("clawtrate:update:this-mac-changed", {}, { revision: 2 });
+    expect(listener.mock.calls).toEqual([[{ revision: 1 }]]);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    vi.doUnmock("../../src/main/chat-updates.ts");
+    vi.resetModules();
+  }
+});

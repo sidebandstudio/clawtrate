@@ -199,6 +199,19 @@ describe("a copy of a bot and the files the person gave it", () => {
     ]);
   });
 
+  it("#9021: a copy keeps the names of its source's files in any language", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    const names = ["履歴書.txt", "Отчёт.csv"];
+    for (const name of names) bots.give("notes", name, TRIP);
+    await w.duplicate("Copy");
+    expect(readdirSync(join(w.root, "copy", "references")).sort()).toEqual(names.toSorted());
+    expect(bots.listed("copy")).toEqual(
+      expect.arrayContaining(names.map((name) => expect.objectContaining({ name, addedAt: 1000 }))),
+    );
+    expect(await bots.start("copy")).toContain('- "references/履歴書.txt"');
+  });
+
   it("#3870: a copy's given files hold the same bytes as the source's, and removing one from either leaves the other's", async () => {
     const w = await worked();
     const bots = botsOf(w.record, w.root);

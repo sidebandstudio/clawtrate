@@ -100,11 +100,14 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     put("reports/2026/quarterly.md");
     put(".cache/quarterly.md");
     put("reports/re\u0301sume\u0301.md");
+    put("reports/Mom’s list.md");
 
     expect(await atMenu(me, key, "quarter")).toEqual([file("reports/2026/quarterly.md")]);
     expect(await atMenu(me, key, "r\u00e9sum\u00e9")).toEqual([
       file("reports/re\u0301sume\u0301.md"),
     ]);
+    // Either kind of apostrophe (#9396).
+    expect(await atMenu(me, key, "mom's")).toEqual([file("reports/Mom’s list.md")]);
   });
 
   it("#8857: counts no file in a hidden folder, so 100 of them leave the one that is offered", async () => {

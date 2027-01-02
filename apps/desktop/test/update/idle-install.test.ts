@@ -13,7 +13,13 @@ import {
   until,
 } from "../../../../packages/engine-client/test/engine.ts";
 import { RUNS_PAUSED_MS } from "../../../../packages/engine/src/start.ts";
-import { quitAsker, restartQuestion, stoppedBotIds } from "../../src/main/menu-bar.ts";
+import {
+  pausedAndRead,
+  quitAsker,
+  restartQuestion,
+  stoppedBotIds,
+  updateRestartQuestion,
+} from "../../src/main/menu-bar.ts";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
 import { createSendsGoing } from "../../src/main/sends-going.ts";
@@ -723,6 +729,49 @@ describe("#4317: the update service", () => {
       return restartQuestion(own, () => askQuit(true), askQuit.losses);
     }
 
+    it.each(["cancel", "stop"] as const)(
+      "#9097: a recording made while Restart to Update gets ready is asked about, and %s has its way",
+      async (choice) => {
+        // One waits at the press, and the window has asked about it. Another comes in its chat.
+        let recording = "named";
+        const shown: string[] = [];
+        const { installer, handed } = macStandIn();
+        const { launch } = installer;
+        installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+          recording = "since";
+          return launch(...args);
+        });
+        const service = await waiting(installer);
+        const ask = quitAsker({
+          now: () => ({
+            ...{ own: null, background: null },
+            lost: new Map([["recording one", "A recording is waiting in Ada's chat."]]),
+          }),
+          show({ message }) {
+            shown.push(message);
+            return choice === "stop" ? 1 : 0;
+          },
+          caughtUp: async () => {},
+          quit: () => {},
+          stayed: () => {},
+        });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        await service.askRestart(
+          state.offerId,
+          revision,
+          updateRestartQuestion(
+            () => recording,
+            () => null,
+            ask,
+            ask.losses,
+          ),
+        );
+        expect(shown).toEqual(["A recording is waiting in Ada's chat. Quit and lose it?"]);
+        expect(handed).toEqual([choice === "stop" ? undefined : "defer"]);
+      },
+    );
+
     it.each(["cancel", "keep", "stop"] as const)(
       "#7165: a manual restart pauses starts before asking, and %s leaves only a real quit paused",
       async (choice) => {
@@ -758,6 +807,213 @@ describe("#4317: the update service", () => {
         }
       },
     );
+
+    it.each([
+      ["first", "stop"],
+      ["last", "stop"],
+      ["last", "cancel"],
+    ] as const)(
+      "#9097: the %s question stands so long that the engine cuts the connection, and a bot that began meanwhile is asked about: %s",
+      async (long, answer) => {
+        const { installer, handed } = macStandIn();
+        let ready = false;
+        const { launch } = installer;
+        installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+          ready = true;
+          return launch(...args);
+        });
+        const own = (bots: number) =>
+          engine([], {
+            tasksByBot: Object.fromEntries(
+              ["fern", "otto"].slice(0, bots).map((botId) => [botId, [task("running", { botId })]]),
+            ),
+          });
+        let seen = 1;
+        let connected = true;
+        const released = vi.fn();
+        const service = await waiting(installer, "darwin", {
+          pauseRuns: async (on, _startsOnly, _holdsAnswers, afterQuestion) => {
+            if (!on) return released();
+            return pausedAndRead(
+              async () => true,
+              async () => connected,
+              afterQuestion ? 5_000 : 0,
+            );
+          },
+        });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        const shown: number[] = [];
+        await service.askRestart(
+          state.offerId,
+          revision,
+          restartQuestion(
+            // The last question is about work the first look didn't see.
+            () => own(long === "last" && !ready ? 0 : seen),
+            () => {
+              if (long === "last" && !ready) return;
+              shown.push(seen);
+              if (shown.length > 1) return answer;
+              connected = false;
+              // Otto began behind the question. The app hears of it once it is connected again.
+              setTimeout(() => {
+                seen = 2;
+                connected = true;
+              }, 600);
+              return "stop";
+            },
+          ),
+        );
+        expect(shown).toEqual([1, 2]);
+        expect(ready).toBe(true);
+        expect(handed).toEqual([answer === "stop" ? undefined : "defer"]);
+        expect(released).toHaveBeenCalledTimes(answer === "stop" ? 0 : 1);
+      },
+    );
+
+    it.each([
+      ["waits for its connection", "keep"],
+      ["waits for its connection", "cancel"],
+      ["waits for its connection", "open"],
+      ["waits for its connection", "stop"],
+      ["is with macOS", "keep"],
+      ["is with macOS", "cancel"],
+      ["is with macOS", "open"],
+    ] as const)(
+      "#9097: a quit asked about while the restart %s is not overtaken: %s",
+      async (when, answer) => {
+        const { installer, handed } = macStandIn();
+        const { launch } = installer;
+        const own = engine([task("running")]);
+        const staged = Promise.withResolvers<void>();
+        const quit = vi.fn();
+        const stayed = vi.fn();
+        const asked: string[] = [];
+        const open = Promise.withResolvers<number>();
+        let connected = true;
+        let again = false;
+        const answers = { keep: 0, stop: 1, cancel: 2 };
+        const ask = quitAsker({
+          now: () => ({ own, background: null }),
+          show(_dialog, update) {
+            asked.push(update ? "restart" : "quit");
+            if (update) {
+              connected = again || when === "is with macOS";
+              return 1;
+            }
+            return answer === "open" ? open.promise : Promise.resolve(answers[answer]);
+          },
+          caughtUp: async () => {},
+          quit,
+          // The app lets them go there, and as the quit is held.
+          stayed: (choice) => (pauses.push("let go"), stayed(choice)),
+        });
+        const pauses: string[] = [];
+        installer.launch = vi.fn<UpdateInstaller["launch"]>(async (...args) => {
+          if (when === "is with macOS") pressQuit();
+          await staged.promise;
+          return launch(...args);
+        });
+        const pressQuit = () => {
+          expect(ask()).toBe("cancel");
+          pauses.push("let go");
+          setTimeout(staged.resolve, 20);
+        };
+        const service = await waiting(installer, "darwin", {
+          pauseRuns: async (on, _startsOnly, _holdsAnswers, afterQuestion) => {
+            if (!on) return void pauses.push("let go");
+            return pausedAndRead(
+              async () => {
+                pauses.push("pause");
+                if (!connected && asked.length === 1) setTimeout(pressQuit, 50);
+                return true;
+              },
+              async () => connected,
+              afterQuestion ? 20_000 : 0,
+              () => afterQuestion === true && ask.overtaken(),
+            );
+          },
+        });
+        const question = () =>
+          updateRestartQuestion(
+            () => null,
+            () => own,
+            (update) => ask(update),
+            ask.losses,
+            undefined,
+            ask,
+          );
+        const press = async () => {
+          const { state, revision } = service.get();
+          if (state.kind !== "verified") throw new Error(state.kind);
+          return service.askRestart(state.offerId, revision, question());
+        };
+        // The wait ends long before its limit.
+        const began = performance.now();
+        await press();
+        expect(performance.now() - began).toBeLessThan(5_000);
+        expect(asked).toEqual(["restart", "quit"]);
+        expect(quit).toHaveBeenCalledTimes(answer === "stop" ? 1 : 0);
+        // Let go for good: no pause follows.
+        expect(pauses.lastIndexOf("let go")).toBeGreaterThan(pauses.lastIndexOf("pause"));
+        if (when === "is with macOS") {
+          expect(handed).toEqual(["defer"]);
+          return;
+        }
+        expect(installer.launch).not.toHaveBeenCalled();
+        expect(service.get().install.kind).toBe("restart-available");
+        if (answer === "open" || answer === "stop") return;
+        // The next press asks about the bot again, and its yes restarts.
+        staged.resolve();
+        [again, connected, asked.length] = [true, true, 0];
+        await press();
+        expect(asked).toEqual(["restart"]);
+        expect(handed).toEqual([undefined]);
+      },
+    );
+
+    it("#9097: a quit asked about before the restart's first look changes nothing", async () => {
+      const own = engine([task("running")]);
+      const ask = quitAsker({
+        now: () => ({ own, background: null }),
+        show: () => 2,
+        caughtUp: async () => {},
+        quit: () => {},
+        stayed: () => {},
+      });
+      const question = updateRestartQuestion(
+        () => null,
+        () => own,
+        () => "stop",
+        () => [],
+        undefined,
+        ask,
+      );
+      expect(ask()).toBe("cancel");
+      expect(question()).toBeUndefined();
+      expect(question()).toBeUndefined();
+      expect(ask()).toBe("cancel");
+      expect(question()).toBe("cancel");
+      // What was said before that quit doesn't count: the same bot is asked about again.
+      const again = vi.fn();
+      expect(question(again)).toBeUndefined();
+      expect(again).toHaveBeenCalledOnce();
+    });
+
+    it("#9097: before the first question a connection that is lost isn't waited for", async () => {
+      const { installer } = macStandIn();
+      const pauseRuns = vi.fn<NonNullable<Parameters<typeof start>[2]>["pauseRuns"] & {}>(
+        async (_on, _startsOnly, _holdsAnswers, afterQuestion) => afterQuestion,
+      );
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      const { state, revision } = service.get();
+      if (state.kind !== "verified") throw new Error(state.kind);
+      const question = vi.fn(() => undefined);
+      await service.askRestart(state.offerId, revision, question);
+      expect(pauseRuns.mock.calls[0]).toEqual([true, true, undefined, false]);
+      expect(question).not.toHaveBeenCalled();
+      expect(service.get().install.kind).toBe("restart-available");
+    });
 
     it("#7165: ready checks the live engine even when the first look showed no work", async () => {
       const { installer, handed } = macStandIn();

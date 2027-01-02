@@ -1441,6 +1441,7 @@ if (process.argv[2] === "serve") {
       const close = vi.fn();
       const started = Promise.withResolvers<AbortSignal>();
       const finish = Promise.withResolvers<void>();
+      const checked = Promise.withResolvers<void>();
       const prepareCapture = vi.fn<NonNullable<ComputerHost["prepareCapture"]>>(async (signal) => {
         actions.push("setup");
         if (outcome === "interrupted") {
@@ -1452,6 +1453,7 @@ if (process.argv[2] === "serve") {
       const host: ComputerHost = {
         async perform(action) {
           actions.push(action.action);
+          if (action.action === "check") checked.resolve();
           if (!granted) return { status: "recording" };
           if (action.action === "check") return { status: "ready" };
           if (action.action === "screenshot")
@@ -1473,8 +1475,11 @@ if (process.argv[2] === "serve") {
         (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
       );
       const pending = call("computer", { action: "key", keys: "enter" });
+      // A failure below leaves it open: closing its connection then adds no error of its own.
+      pending.catch(() => undefined);
       expect((await ask).payload.action).toMatchObject({ computer: "recording" });
-      await vi.waitFor(() => expect(actions).toContain("check"), { timeout: 3500 });
+      // With no limit of its own, which would run out while the computer stands still.
+      await checked.promise;
       expect(prepareCapture).not.toHaveBeenCalled();
       if (outcome === "revoked") {
         e.commit("computer.permission", { botId: "ada", on: false });

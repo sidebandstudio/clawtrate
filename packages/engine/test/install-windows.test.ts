@@ -162,7 +162,10 @@ describe("an install on Windows", () => {
       ...{ command: process.execPath, args: ["-e", code], env, cwd: dirname(out) },
     });
     expect((await child.exited).code).toBe(0);
-    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(env);
+    const got = JSON.parse(readFileSync(out, "utf8")) as Record<string, string>;
+    // macOS gives this one to every program itself.
+    if (process.platform === "darwin") delete got.__CF_USER_TEXT_ENCODING;
+    expect(got).toEqual(env);
     expect(env).toMatchObject({ NODE_V8_COVERAGE: "", USERNAME: "", ...profile });
   });
 

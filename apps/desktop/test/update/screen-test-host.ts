@@ -54,6 +54,9 @@ export async function startDesktopUpdates(
     },
     store: {
       get: (key) => options.store.get(key),
+      // As released: the next start knows whether the app had quit for the update.
+      ...(options.store.markQuit && { markQuit: options.store.markQuit }),
+      ...(options.store.readQuit && { readQuit: options.store.readQuit }),
       async set(key, value) {
         if (key === "selectedTrack") {
           const profile = dirname(options.downloadDir);
@@ -89,9 +92,31 @@ export async function startDesktopUpdates(
     if (existsSync(join(profile, "quiet-checks"))) checkHourly();
   };
   const restart = service.restart.bind(service);
-  service.restart = (id) => {
+  service.restart = (id, question) => {
     appendFileSync(join(profile, "restart-calls"), JSON.stringify(id) + "\n");
-    return restart(id);
+    // Its question can open a native dialog nobody answers here, so a test asks for it with this file.
+    return restart(id, existsSync(join(profile, "asks-first")) ? question : undefined);
   };
+  // CDP reaches the page alone. In this test build, let the blank page signal when to press
+  // the real menu item, and record the native question instead of leaving a dialog on the Mac.
+  if (process.platform === "darwin" && existsSync(join(profile, "test-update-menu"))) {
+    const { BrowserWindow, Menu, dialog } = await import("electron");
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.on("page-title-updated", (_event, title) => {
+        if (title !== "Check from blank window") return;
+        const item = Menu.getApplicationMenu()?.items[0]?.submenu?.items.find(
+          (entry) => entry.label === "Check for Updates…",
+        );
+        if (!item) throw Error("Missing update menu item");
+        const show = dialog.showMessageBox;
+        dialog.showMessageBox = async (...args: unknown[]) => {
+          dialog.showMessageBox = show;
+          appendFileSync(join(profile, "update-dialog"), JSON.stringify(args.at(-1)));
+          return { response: 1, checkboxChecked: false };
+        };
+        (item.click as () => void)();
+      });
+    }
+  }
   return service;
 }

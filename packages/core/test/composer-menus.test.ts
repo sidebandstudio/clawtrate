@@ -26,6 +26,11 @@ describe("the composer's menus", () => {
     ]);
   });
 
+  it("#9396: @ finds a bot with either kind of apostrophe in its name", () => {
+    const bots = [{ id: "m", name: "Mom’s helper" }];
+    expect(mentionRows(bots, {}, undefined, "mom's")).toMatchObject([{ name: "Mom’s helper" }]);
+  });
+
   it("F-070: @ filters before cutting to MAX_MENU_ROWS, so a routine past the first 200 is found", () => {
     const cron = {
       jobs: [

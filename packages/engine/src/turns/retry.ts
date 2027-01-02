@@ -114,7 +114,9 @@ const resetToCome = (turn: Turn, at: number): turn is Turn & { resetsAt: number 
  */
 export function retryMayCome(state: StateView, turn: Turn, at: number): boolean {
   const retry = state.retryOf(turn.id);
-  if (retry !== undefined) return retry.state !== "cancelled";
+  // One sent at the reset as a new message (`message.at-reset`) is queued with no turn of its own.
+  if (retry !== undefined)
+    return retry.state === "scheduled" || (retry.state === "queued" && retry.retryTurnId !== null);
   return whyNeverRetried(state, turn) === undefined && resetToCome(turn, at);
 }
 

@@ -47,7 +47,7 @@ import { firstLimits } from "./first-limits.ts";
 import { GetHelpButton } from "../help-context.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { machineName } from "../format.ts";
-import { CopyFace, useCopied } from "../copied.tsx";
+import { CopyFace, CopySaid, useCopied } from "../copied.tsx";
 import {
   AGENT_FACTS,
   BY_HAND,
@@ -159,16 +159,20 @@ export function Code({
   face?: "code";
   primary?: boolean;
 }) {
-  const { copied, copy } = useCopied();
+  const shown = useRef<HTMLElement>(null);
+  const { copied, said, copy } = useCopied(shown);
   return (
-    <div className="fr-code" data-face={face}>
-      <code>
-        <CommandText command={line} />
-      </code>
-      <Button primary={primary} onClick={() => void copy(line)}>
-        <CopyFace copied={copied}>{W.copy}</CopyFace>
-      </Button>
-    </div>
+    <>
+      <div className="fr-code" data-face={face}>
+        <code ref={shown}>
+          <CommandText command={line} />
+        </code>
+        <Button primary={primary} onClick={() => void copy(line)}>
+          <CopyFace copied={copied}>{W.copy}</CopyFace>
+        </Button>
+      </div>
+      <CopySaid said={said} />
+    </>
   );
 }
 
@@ -789,7 +793,7 @@ function PageAgain({
   onSent: () => void;
 }) {
   const bridge = useBridge();
-  const { copied, copy } = useCopied();
+  const { copied, said, copy } = useCopied();
   const [refused, setRefused] = useState(false);
   /** The page was opened from here, or its link copied: only that page shows a code. */
   const [used, setUsed] = useState(false);
@@ -845,6 +849,7 @@ function PageAgain({
         >
           <CopyFace copied={copied}>{W.copyLink}</CopyFace>
         </Button>
+        <CopySaid said={said} />
       </div>
       {refused && (
         <p className="fr-line" role="alert">

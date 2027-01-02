@@ -2,7 +2,7 @@
 // #6319). A copy is kept with the drafts first, under the id it is taken out by, until it is in the
 // box: with the answer lost or the app ended in between, the composer asks for it by that id.
 
-import { randomId, unsureSend, type BridgeCommand } from "@clawtrate/core";
+import { randomId, unsureSend, type BridgeCommand, type OutgoingMessage } from "@clawtrate/core";
 import { bringBack, type QuotePlace } from "../../../packages/ui/src/quotes.ts";
 import type { Pressed } from "./drafts.ts";
 import type { Runtime } from "./runtime.ts";
@@ -10,16 +10,17 @@ import type { Runtime } from "./runtime.ts";
 export const NOT_KEPT = "The message couldn't be saved here first, so it stays as it was.";
 
 /**
- * Takes it out for the draft `key`, as it was `pressed` here and when it was `written` where those
- * are known, and says what came back and the id its copy is kept under (`putEditBack`). Throws when
- * it stays, and when the answer was lost (`unsureSend`), with its copy left to be asked for.
+ * Takes it out for the draft `key`, as it was `pressed` here and as it waits in its chat (`shown`)
+ * where those are known, and says what came back and the id its copy is kept under (`putEditBack`).
+ * Throws when it stays, and when the answer was lost (`unsureSend`), with its copy left to be asked
+ * for.
  */
 export async function takeOut(
   { send, drafts }: Pick<Runtime, "send" | "drafts">,
   key: string,
   command: Extract<BridgeCommand, { type: "takeBackMessage" }>,
   pressed: Pressed | null = null,
-  written?: number,
+  shown?: Pick<OutgoingMessage, "createdAt" | "quotes">,
 ) {
   // Taken out before with its answer lost, and waiting still: again under the same id, which the
   // engine answers once and for all, so there is one copy of it.
@@ -38,10 +39,14 @@ export async function takeOut(
       ...{ copy: id, name: fileName, mimeType, bytes: sizeBytes, at },
       engine: true as const,
     })),
-    quotes: look.quotes ?? [],
+    quotes: look.quotes ?? shown?.quotes ?? [],
     ...(look.app && { app: look.app }),
     // An engine that doesn't say: before those taken already, as the newest is taken first.
-    at: look.at ?? written ?? again?.at ?? Math.min(at, ...lost.map((each) => each.at ?? at)) - 1,
+    at:
+      look.at ??
+      shown?.createdAt ??
+      again?.at ??
+      Math.min(at, ...lost.map((each) => each.at ?? at)) - 1,
   });
   if (!kept) throw new Error(NOT_KEPT);
   try {

@@ -1,9 +1,9 @@
 // The 12-point mark for a bot's or a task's state: a ring in the accent while it
 // works, warn while it waits for you or is blocked, danger when a run failed,
-// faint when it was stopped or waits its turn. The row's accessible name says
+// faint when it was stopped or cut off, or waits its turn. The row's accessible name says
 // the state in words; the mark only shows it.
 
-import type { RunState } from "../presentation/summary.ts";
+import type { RunState } from "../../../../packages/ui/src/run-state.ts";
 import { useEffect, type ReactNode } from "react";
 import { View } from "react-native";
 import Animated, {

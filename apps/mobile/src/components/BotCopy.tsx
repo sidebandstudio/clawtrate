@@ -79,6 +79,7 @@ import type { PickedFile } from "../host/pickers.ts";
 import { createViewer } from "../host/share.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { modelName } from "../presentation/task-model.ts";
+import { confirmDiscard } from "../profile-drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
@@ -312,6 +313,7 @@ function Sheet({
   action,
   onCancel,
   onStack = false,
+  typed = false,
   children,
 }: {
   id: string;
@@ -325,15 +327,20 @@ function Sheet({
   onCancel: () => void;
   /** A sheet screen on the app's stack, not a modal of its own. */
   onStack?: boolean;
+  /** It has words of the person's that closing it ends: it asks first. */
+  typed?: boolean;
   children: ReactNode;
 }) {
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const holdSwipe = useContext(HoldStackBack);
-  // Working, it can't be swiped away either.
-  useLayoutEffect(() => (busy && holdSwipe ? holdSwipe() : undefined), [busy, holdSwipe]);
+  // Working, or with words in it, it can't be swiped away either.
+  const holds = busy || typed;
+  useLayoutEffect(() => (holds && holdSwipe ? holdSwipe() : undefined), [holds, holdSwipe]);
   const cancel = () => {
-    if (!busy) onCancel();
+    if (busy) return;
+    if (typed) confirmDiscard("Your changes to this bot haven't been added.", onCancel);
+    else onCancel();
   };
   const body = (
     <ScreenFrame top={false} testID={id} style={{ flex: 1, backgroundColor: c.bg }}>
@@ -441,11 +448,14 @@ export function DuplicateSheet({
   state,
   bot,
   onClose,
+  onMaking,
 }: {
   state: ClawtrateState;
   bot: Bot;
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
+  /** The copy is being made, or what came of it is known. */
+  onMaking?: (making: boolean) => void;
 }) {
   const { send, redact, client } = useRuntime();
   const [stamp] = useState(() => openedOn(state.connection));
@@ -477,6 +487,7 @@ export function DuplicateSheet({
           : null));
   const [selection] = useState(() => selectedForCopy(bot, state.connection.gatewayId));
   const ended = (outcome: BotCopyOutcome) => {
+    onMaking?.(false);
     if (!live.current) return;
     if (outcome.kind === "made") return close.current(outcome.plan.botId);
     if (outcome.kind === "unconfirmed") {
@@ -497,6 +508,7 @@ export function DuplicateSheet({
   const duplicate = () => {
     if (named === null || phase !== "form" || refusedName || notYet !== null) return;
     setPhase("making");
+    onMaking?.(true);
     send({
       type: "duplicateBot",
       botId: bot.id,
@@ -880,6 +892,10 @@ export function ImportSheet({
       action={action}
       onCancel={() => onClose(null)}
       onStack={onStack}
+      typed={
+        phase.at === "review" &&
+        (name !== phase.chosen.file.name || job !== (phase.chosen.file.job ?? ""))
+      }
     >
       {body}
     </Sheet>

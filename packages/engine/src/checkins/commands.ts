@@ -658,6 +658,7 @@ function chatOf(
 }
 
 const PASSED = "That time has passed.";
+const RAN_OR_SKIPPED = "This routine already ran or skipped that time. Choose another time.";
 
 /** Those of the routine's files that `ids`, the engine's own, say are gone. */
 const foundLost = (checkIn: CheckIn | undefined, ids: unknown): RoutineFile[] =>
@@ -1066,9 +1067,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
         const next = state.nextCheckInRun({ id: checkIn.id, schedule }, command.at);
         if (next === null)
           return {
-            refused: upcomingOnce
-              ? "This routine already ran or skipped that time. Choose another time."
-              : PASSED,
+            refused: upcomingOnce ? RAN_OR_SKIPPED : PASSED,
           };
         if (checkIn.enabled) fields.nextRunAt = next;
       }
@@ -1160,7 +1159,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const { schedule } = checkIn;
     if (schedule.kind === "once" && state.ranAt(checkIn.id, schedule.at)) {
-      return { refused: "It has already run at that time." };
+      return { refused: RAN_OR_SKIPPED };
     }
     const next = state.nextCheckInRun(checkIn, command.at);
     if (next === null) return { refused: PASSED };

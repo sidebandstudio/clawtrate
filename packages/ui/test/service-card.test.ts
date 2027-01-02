@@ -40,7 +40,7 @@ import {
 } from "../src/cards/service-waits.ts";
 import { needsYouRows, settledAfter } from "../src/needs-you/fold.ts";
 import { needsYouWords } from "../src/needs-you/words.ts";
-import { taskState } from "../src/selection.ts";
+import { taskState } from "../src/run-state.ts";
 
 type Instance = {
   type: unknown;

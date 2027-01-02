@@ -3,7 +3,7 @@
 // field, and what a message with a chip sends. Core reads the rows (`composer-menus.ts`); the
 // desktop's composer and the iPhone's both draw them by these rules.
 
-import { trimTyped, type MenuRow } from "@clawtrate/core";
+import { trimTyped, typedMarks, type MenuRow } from "@clawtrate/core";
 
 /** The tag each kind of "/" or "@" row carries (F-071, F-070): whose a skill is, in words. */
 export const TAG: Record<MenuRow["kind"], string> = {
@@ -136,8 +136,11 @@ export function menuAt(
   return word !== undefined || continues?.(query, start) ? { trigger: "@", query, start } : null;
 }
 
-/** Words as they are searched: case aside, and an accent one with its letter, as a Mac may not save it. */
-export const folded = (words: string) => words.normalize("NFC").toLowerCase();
+/**
+ * Words as they are searched: case aside, quotes and dashes as typed, and an accent one with its
+ * letter, as a Mac may not save it.
+ */
+export const folded = (words: string) => typedMarks(words).normalize("NFC").toLowerCase();
 
 /**
  * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread

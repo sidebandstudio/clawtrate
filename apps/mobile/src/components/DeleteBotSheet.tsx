@@ -37,13 +37,19 @@ import {
   leadLine,
   removesHeading,
   resultView,
+  ROUTINES_STOP,
+  routineStopLine,
+  routinesUndoLine,
   STOPS_WORK,
+  TEAM_ROUTINES_PAUSE,
   undoable,
   undoLine,
+  waitingLine,
 } from "../../../../packages/ui/src/bots/delete-words.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { useMinuteClock } from "./BotLine.tsx";
 import { FastModeRow } from "./FastModeRow.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, useScreenInsets } from "./ScreenFrame.tsx";
@@ -86,6 +92,7 @@ export function DeleteBotSheet({
   const on = machine === undefined ? undefined : redact(machine);
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [removeFolder, setRemoveFolder] = useState(false);
+  const now = useMinuteClock(true);
   const [typed, setTyped] = useState("");
   // The result opens once the confirmation's sheet is gone: iOS presents one sheet at a time.
   const [sheetGone, setSheetGone] = useState(false);
@@ -182,6 +189,13 @@ export function DeleteBotSheet({
   const ticked = removeFolder && !!option?.enabled;
   const undo = !!onStack && !!read && undoable(read, ticked, on);
   const lines = read && deleteLines(name, read, ticked, on, undo);
+  const teams = read?.listed
+    ? [
+        ...(read.waiting ?? []).map((each) => waitingLine(name, each)),
+        ...(read.leads ?? []).map((each) => leadLine(name, each)),
+      ]
+    : [];
+  const routines = read?.listed ? read.routines : undefined;
   const canDelete =
     offered &&
     !busy &&
@@ -296,11 +310,24 @@ export function DeleteBotSheet({
                 {undoLine(name, undo && "while-gone", read.arriving)}
               </Txt>
             )}
-            {read?.listed && !!read.leads?.length && (
+            {teams.length > 0 && (
               <View testID="bot-delete-teams" style={{ gap: S["space-3"] }}>
-                {read.leads.map((each) => (
-                  <Txt key={each.team}>{leadLine(name, each)}</Txt>
+                {teams.map((line) => (
+                  <Txt key={line}>{line}</Txt>
                 ))}
+              </View>
+            )}
+            {routines && routines.on.length > 0 && (
+              <View style={{ gap: S["space-2"] }}>
+                {list(
+                  "bot-delete-routines",
+                  ROUTINES_STOP,
+                  routines.on.map((each) => routineStopLine(each, now)),
+                )}
+                {routines.on.some((each) => each.lead !== undefined) && (
+                  <Txt color="text-muted">{TEAM_ROUTINES_PAUSE}</Txt>
+                )}
+                {undo && <Txt color="text-muted">{routinesUndoLine(routines)}</Txt>}
               </View>
             )}
             {phase.at === "confirm" &&

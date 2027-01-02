@@ -1848,6 +1848,20 @@ it("#4187: it is given the newest four files the person gave the bot, whole, and
   expect(long).toContain("Words of three.md");
 });
 
+it("#9021: a file's name in any language is quoted in what a chat's answer is given", async () => {
+  const f = await open();
+  const give = (name: string, text: string) => {
+    const { hash, size } = addReferenceFile(join(f.botsRoot, "maple"), name, text, []);
+    f.record.giveReference("maple", name, f.now, hash, size, [], false);
+  };
+  give("履歴書.txt", "Ten years at sea.");
+  give("Отчёт.csv", "é".repeat(FILES_MAX_BYTES / 2));
+  await f.take(f.message(f.link()));
+  const { instructions } = f.opened.at(-1)!;
+  expect(instructions).toContain('File: "履歴書.txt"\n\nTen years at sea.');
+  expect(instructions).toContain(`which you can't see here: "Отчёт.csv".`);
+});
+
 it("#4187: it is told the task's last four finished exchanges, 8 KiB in all", async () => {
   const f = await open();
   const link = f.link();

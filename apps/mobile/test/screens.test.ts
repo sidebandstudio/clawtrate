@@ -671,7 +671,7 @@ describe("the iPhone chat's rows", () => {
     expect(running.at(-1)).toEqual({
       kind: "running",
       id: "running",
-      text: "The gateway reports a run for Otto.",
+      text: "Working",
       name: "Otto",
       tone: "live",
       state: "working",

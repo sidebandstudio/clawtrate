@@ -802,10 +802,10 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     expect(runningWords(running, ended({}), "Otto", { connected: false, closed: true })).toBeNull();
     // A row newer than every end speaks of a run not seen yet; so does an end nothing confirmed.
     expect(runningWords({ ...running, updatedAt: 300 }, ended({}), "Otto", LINK)?.text).toBe(
-      "The gateway reports a run for Otto.",
+      "Working",
     );
     expect(runningWords(running, ended({ outcomeKnown: false }), "Otto", LINK)?.text).toBe(
-      "The gateway reports a run for Otto.",
+      "Working",
     );
   });
 
@@ -813,9 +813,7 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     const row = { ...TASK, status: "running" as const, updatedAt: 300, runStartedAt: 100 };
     const ended = transcript([run({ state: "completed", outcomeKnown: true, endedAt: 200 })]);
     expect(runningWords(row, ended, "Otto", LINK)).toBeNull();
-    expect(runningWords({ ...row, runStartedAt: 250 }, ended, "Otto", LINK)?.text).toBe(
-      "The gateway reports a run for Otto.",
-    );
+    expect(runningWords({ ...row, runStartedAt: 250 }, ended, "Otto", LINK)?.text).toBe("Working");
   });
 
   it("a task not caught up with this connection says what was last seen, blocked and still", () => {

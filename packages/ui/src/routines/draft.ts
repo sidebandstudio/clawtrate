@@ -22,6 +22,7 @@ import {
   occurrences,
   parseCron,
   scheduleWords,
+  viewersZone,
   viewerZone,
   yourTime,
   zoneCity,
@@ -701,7 +702,7 @@ export function schedulePreview(
   const zone = schedule.kind === "every" ? viewer : tz;
   const firstDay = day(next[0]!);
   const firstClock = clock(next[0]!, zone);
-  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${yourTime(next[0]!, tz)})` : ""}`;
+  const first = `${firstDay}, ${firstClock}${!viewersZone(zone) ? ` (${yourTime(next[0]!, tz)})` : ""}`;
   let prevDay = firstDay;
   let prevClock = firstClock;
   const rest = next
@@ -755,6 +756,6 @@ export function nextRunLine(
     minute: "2-digit",
     ...CLOCK_HOURS,
   }).format(next);
-  const here = zone !== viewer ? ` (${yourTime(next, zone)})` : "";
+  const here = !viewersZone(zone) ? ` (${yourTime(next, zone)})` : "";
   return { text: `Next run · ${day} at ${clock}${here}`, hasNext: true };
 }

@@ -3,9 +3,7 @@ import {
   listedBots,
   botMainConversation,
   mapSessionRow,
-  pastFailures,
   underRoutine,
-  waitsForPerson,
   type Bot,
   type BotHome,
   type ClawtrateState,
@@ -24,7 +22,8 @@ import {
 import { isHeld, openedHere, type OpenChat } from "./gone-chat.ts";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
 import { rosterScope } from "./roster.ts";
-import { isUnread, markSeen, unreadSeenOf, unseen, type SeenMap } from "./unread.ts";
+import { STATE_WORDS, urgentState, type RunState } from "./run-state.ts";
+import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
 
 export { unreadSeenOf };
 
@@ -48,16 +47,6 @@ export const TASK_CAP = 4;
 /** The tasks last opened that a bot's list remembers, to keep the one just left in view. */
 const MAX_OPENED = 8;
 
-export type RunState =
-  | "waiting"
-  | "failed"
-  | "blocked"
-  | "done-with-failures"
-  | "working"
-  | "stopped"
-  | "disconnected"
-  | "queued";
-
 export type BotSummary = {
   /** The task with the latest activity, across all of the bot's tasks. */
   latest: Task | null;
@@ -70,59 +59,6 @@ export type BotSummary = {
    */
   state: RunState | null;
 };
-
-/** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
-export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
-  // A run that failed after the one that asks: the question still counts for its bot and Needs you.
-  if (task.status === "waiting" && !task.asking?.live && task.lastRun?.status === "failed")
-    if (!task.cutOff && task.endedAs !== "time-limit") return "failed";
-  if (waitsForPerson(task)) return "waiting";
-  // Its computer disconnected first: how the run went isn't known, so it isn't marked as failed.
-  if (task.status === "failed" && task.cutOff)
-    return task.key !== onScreenKey && unseen(task, seen) ? "disconnected" : null;
-  switch (task.status) {
-    case "running":
-      return "working";
-    case "waiting":
-    case "failed":
-    case "blocked":
-      return task.status;
-    case "done-with-failures":
-    case "stopped":
-      // Until the next run, or until the task is opened (conversation.md, section 4).
-      return task.key !== onScreenKey && unseen(task, seen) ? task.status : null;
-    case "queued":
-      return "queued";
-    default:
-      return null;
-  }
-}
-
-/** The order of section 4 for the avatar: a queued task counts as idle. */
-const URGENCY: RunState[] = [
-  "waiting",
-  "failed",
-  "blocked",
-  "done-with-failures",
-  "working",
-  "disconnected",
-  "stopped",
-];
-
-/** The most urgent state among `tasks`, a routine's failure before a later good run left out. */
-export function urgentState(
-  tasks: readonly Task[],
-  seen: SeenMap,
-  onScreenKey: string | null,
-): RunState | null {
-  if (tasks.some(waitsForPerson)) return "waiting";
-  const past = pastFailures(tasks);
-  const states = new Set(
-    tasks.filter((task) => !past.has(task.key)).map((task) => taskState(task, seen, onScreenKey)),
-  );
-  // Failed and blocked share a place; failed is named first.
-  return URGENCY.find((state) => states.has(state)) ?? null;
-}
 
 /**
  * What a bot's row says about all of its tasks. The three signals are
@@ -145,18 +81,6 @@ export function summarize(
     state: urgentState(tasks, seen, onScreenKey),
   };
 }
-
-/** How a state is spoken in a row's name. */
-export const STATE_WORDS: Record<RunState, string> = {
-  waiting: "waiting for you",
-  failed: "a run failed",
-  blocked: "blocked",
-  "done-with-failures": "done with failures",
-  working: "working",
-  stopped: "stopped",
-  disconnected: "disconnected",
-  queued: "queued",
-};
 
 /**
  * A bot's accessible name: its name and state first, as assistive tools read a

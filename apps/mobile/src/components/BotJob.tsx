@@ -15,6 +15,8 @@ import { AccessibilityInfo, View } from "react-native";
 import { JOB_ROW, NOT_SET_YET } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { useKeptRead, useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { pageKey } from "../drafts.ts";
+import { confirmDiscard } from "../profile-drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
@@ -32,6 +34,9 @@ type Draft = {
   at: number | null;
 };
 
+/** What is kept of a draft: where it stands on a connection is each launch's own. */
+type Kept = Pick<Draft, "text" | "original" | "masked">;
+
 export function BotJob({
   active = true,
   bot,
@@ -39,7 +44,7 @@ export function BotJob({
   scope,
   load,
   onPersonality,
-  onEdit,
+  onSaving,
   onSaved,
 }: {
   active?: boolean;
@@ -48,12 +53,17 @@ export function BotJob({
   scope: string | null;
   load: () => Promise<JobRead>;
   onPersonality?: () => void;
-  onEdit?: (state: "saving" | "changed" | null) => void;
+  onSaving?: (saving: boolean) => void;
   /** The job is saved: what else shows the files it is kept in reads them again. */
   onSaved?: () => void;
 }) {
-  const { client, send, redact } = useRuntime();
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const { client, drafts, send, redact } = useRuntime();
+  const [place] = useState(() => pageKey("job", connection, bot));
+  const [draft, setDraft] = useState((): Draft | null => {
+    const page = place ? drafts.page<Kept>(place) : null;
+    // No connection's time yet: it takes this one's once the job is read.
+    return page && { ...page, scope: "", at: 0 };
+  });
   // Hold the field's original read while typing. Save checks its digest and a reconnect reads afresh.
   const [read, retry] = useKeyedRead(
     scope !== null && draft?.at === connection.connectedAt ? draft.scope : scope,
@@ -74,9 +84,16 @@ export function BotJob({
   const masked = job !== null && redact(job) !== job;
   const initial = masked ? "" : (job ?? "");
   const changed = draft !== null && draft.text !== initial;
+  useLayoutEffect(() => onSaving?.(busy), [busy, onSaving]);
+  const keeps = useRef(draft !== null);
+  // Before the job is read nothing says whether the words differ from it.
+  const settled = draft === null || last !== null;
   useLayoutEffect(() => {
-    onEdit?.(busy ? "saving" : changed ? "changed" : null);
-  }, [busy, changed, onEdit]);
+    if (!place || !settled || (!changed && !keeps.current)) return;
+    keeps.current = changed;
+    const { text, original, masked } = draft ?? {};
+    drafts.setPage(place, changed ? { text, original, masked } : null, redact);
+  }, [place, settled, changed, draft, drafts, redact]);
   const document = connection.engine === true && isJobDocument(job);
   // A page over the field blocks new edits, but a Save already sent still belongs to it.
   const canEdit =
@@ -231,9 +248,14 @@ export function BotJob({
             disabled={busy}
             onPress={() => {
               if (!editing() || pending.current) return;
-              field.current = null;
-              setDraft(null);
-              setProblem(null);
+              const discard = () => {
+                if (field.current?.draft !== draft || pending.current) return;
+                field.current = null;
+                setDraft(null);
+                setProblem(null);
+              };
+              if (!changed) return discard();
+              confirmDiscard("Your changes to this bot's job haven't been saved.", discard);
             }}
           />
         </>

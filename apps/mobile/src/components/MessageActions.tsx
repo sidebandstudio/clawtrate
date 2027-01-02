@@ -529,14 +529,15 @@ export function useMessageActions({
       comment,
       ...(passage.cut && { cut: true }),
     });
+    const quoteOf = (passage: Passage, comment: string) => ({
+      title: botName,
+      where: null,
+      text: passage.text,
+      cut: passage.cut,
+      reply: { messageId, at: passage.at, comment },
+    });
     const add = (passage: Passage, comment: string) =>
-      addQuote(place, {
-        title: botName,
-        where: null,
-        text: passage.text,
-        cut: passage.cut,
-        reply: { messageId, at: passage.at, comment },
-      }) === "added";
+      addQuote(place, quoteOf(passage, comment)) === "added";
     return {
       bot: redact(botName),
       offersSend: () =>
@@ -553,10 +554,18 @@ export function useMessageActions({
       // A quote left unsent waits in the box, or over an answer typed for a secret, with the words
       // set aside for that question, to come back with them (#5864, #5923).
       keep: (passage: Passage, comment: string) => {
+        drafts.commenting(null);
         const answer = drafts.questionId(draft);
         if (!drafts.secret(draft) || !answer) return void add(passage, comment);
         const aside = withQuote(drafts.aside(draft), passage.text) + comment;
         drafts.set(draft, drafts.get(draft), undefined, undefined, { answer, aside });
+      },
+      typed: (passage: Passage, comment: string) => {
+        const { gatewayId } = place;
+        drafts.commenting(
+          gatewayId && comment.trim() ? { gatewayId, taskKey } : null,
+          quoteOf(passage, comment),
+        );
       },
       // Only the passage and its comment go: no words, files or links of the draft. `shown`: the
       // bar or sheet it was sent from is still there to say why it didn't go.
@@ -768,6 +777,7 @@ export function useMessageActions({
         canUse={() => !!messageAtPress(openQuote.messageId, openQuote.bubbleKey)}
         onAdd={(comment) => inlineOps.onAdd(openQuote.passage, comment)}
         onKeep={(comment) => inlineOps.keep(openQuote.passage, comment)}
+        onTyped={(comment) => inlineOps.typed(openQuote.passage, comment)}
         onSend={(comment, shown) => inlineOps.onSend(openQuote.passage, comment, shown)}
         onCancel={() => setQuoting(null)}
       />

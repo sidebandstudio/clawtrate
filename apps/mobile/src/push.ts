@@ -292,8 +292,11 @@ export function createPush(
       update.sending = false;
     }
   };
-  // Whether the computer may hold this phone's address for alerts. An earlier launch can have left it.
-  let alerting = true;
+  // The computer may hold this phone's address for alerts while it was given more often than was
+  // taken back. An earlier launch can have left one. Counted, as an address given while an answer
+  // is on its way isn't one that answer took back.
+  let given = 1;
+  let takenBack = 0;
   const tell = async (answer: Permission) => {
     const on = device.get();
     const connection = engine.store.get().connection;
@@ -301,10 +304,11 @@ export function createPush(
     const screens = widgets && connection.pushWidgets;
     const activities = widgets && connection.pushActivities;
     // First: nothing about the widgets may keep an alert going that was switched off.
-    if (alerting && (answer === "denied" || on === false)) {
+    if (takenBack < given && (answer === "denied" || on === false)) {
       if (forgotten || permission.get() !== answer) return;
+      const before = given;
       await engine.call("device.push.clear", {});
-      alerting = false;
+      takenBack = Math.max(takenBack, before);
     }
     // Switched off here, the phone gets no alert and no new Live Activity; its widgets go on.
     const address = answer === "granted" && on !== false ? await addressNow() : undefined;
@@ -326,7 +330,7 @@ export function createPush(
       const end = typeof on === "number" && stillOff(on, now) ? on : null;
       const active = bots.filter(({ until }) => stillOff(until, now));
       zoneSent = quiet.on && kinds ? viewerZone() : null;
-      if (address) alerting = true;
+      if (address) given += 1;
       await engine.call("device.push.set", {
         ...(address && { address }),
         ...(display && { key }),

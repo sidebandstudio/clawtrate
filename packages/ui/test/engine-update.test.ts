@@ -5,6 +5,7 @@ import {
   createStore,
   initialState,
   longRestartLine,
+  noDesktopUpdates,
   type Bot,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -132,6 +133,7 @@ describe("#6922: the update panel opened again after choosing to wait", () => {
                 lastAttempt: null,
                 ...app,
               },
+              host: noDesktopUpdates,
               pending: null,
               localChoice: null,
               engine: behind,
@@ -1282,7 +1284,7 @@ describe("F-790: the title bar's button and the window while it runs", () => {
       ({
         ...{ snapshot: null, pending: null, engine: {}, engineKept: false, engineNewest: false },
         ...{ engineFailed: false, engineUpdating: false, engineWaits: false },
-        ...{ computer: { name }, ...over },
+        ...{ computer: { name }, host: noDesktopUpdates, ...over },
       }) as unknown as Parameters<typeof UpdateAnnouncer>[0]["reading"];
     let renderer!: ReturnType<typeof create>;
     const says = async (next: ReturnType<typeof reading>) => {
@@ -1311,7 +1313,8 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     const reading = (over: object) =>
       ({
         ...{ snapshot: null, pending: null, engineFailed: false, engineUpdating: false },
-        ...{ computer: { name: "Devbox" }, working: false, message: null, ...over },
+        ...{ computer: { name: "Devbox" }, working: false, message: null, host: noDesktopUpdates },
+        ...over,
       }) as unknown as Parameters<typeof UpdateAnnouncer>[0]["reading"];
     let renderer!: ReturnType<typeof create>;
     const says = async (over: object, ms = 0) => {

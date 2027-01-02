@@ -5,7 +5,8 @@ import { activityOf, pastFailures, routinesUnder, underRoutine } from "@clawtrat
 import { describe, expect, it } from "vitest";
 import { arrange, type RosterPrefs } from "../src/arrangement.ts";
 import { heldOrder, inPlace } from "../src/held-order.ts";
-import { botRowLabel, summarize, urgentState } from "../src/selection.ts";
+import { urgentState } from "../src/run-state.ts";
+import { botRowLabel, summarize } from "../src/selection.ts";
 
 const task = (key: string, updatedAt: number, more: Partial<Task> = {}): Task => ({
   key,

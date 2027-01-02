@@ -45,6 +45,8 @@ import {
   allowedAskedLine,
   allowedFileNote,
   allowedLead,
+  hasAskRule,
+  mayNotAskAgain,
   allowedOnlyOn,
   allowedRemoved,
   allowedRow,
@@ -370,7 +372,16 @@ export function ProfileRules({
             title={ALLOWED_LABEL}
             footer={
               <Words color="text-muted" sub>
-                {[allowedLead(name, asks, decides), allowedAskedLine(bot, name)]
+                {[
+                  allowedLead(
+                    name,
+                    asks,
+                    decides,
+                    hasAskRule(bot),
+                    bot.allowed.some((action) => mayNotAskAgain(action, bot.rules)),
+                  ),
+                  allowedAskedLine(bot, name),
+                ]
                   .filter(Boolean)
                   .join(" ")}
               </Words>
@@ -420,7 +431,7 @@ export function ProfileRules({
                       onPress={() =>
                         change(
                           { type: "removeAllowedAction", action },
-                          allowedRemoved(name, asks, decides),
+                          allowedRemoved(name, asks, decides, hasAskRule(bot), action, bot.rules),
                         )
                       }
                     />

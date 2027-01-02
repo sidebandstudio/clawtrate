@@ -18,6 +18,7 @@
 import {
   gatewayStamp,
   unsureSend,
+  type BridgeCommand,
   type ConnectionState,
   type GatewayStamp,
   type Transcript,
@@ -30,12 +31,12 @@ import { scrubText } from "../presentation/action-details.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useCurrent } from "../presentation/kept.ts";
 import { replyTarget, type ReplyTarget } from "../presentation/message-actions.ts";
-import { takesAway, type MessageCommand } from "../presentation/outbox.ts";
+import { takesAway, type MessageCommand, type SendTo } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { returnedDraft } from "../drafts.ts";
 import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
-import { takeOut } from "../take-out.ts";
+import { putEditBack, takeOut } from "../take-out.ts";
 
 export const SHELF_WORDS = {
   /** Edit with something in the field: nothing moves. */
@@ -48,7 +49,7 @@ export const SHELF_WORDS = {
 
 export type Shelf = {
   /** A press on a waiting message's button. */
-  act: (messageId: string, command: MessageCommand) => void;
+  act: (messageId: string, command: MessageCommand, to?: SendTo) => void;
   /** Why the last press on each message did nothing, until the next. */
   notes: ReadonlyMap<string, string>;
 };
@@ -139,10 +140,15 @@ export function useShelf(chat: {
       if (waits) return note(messageId, waitWords(waits, state.connection));
       return;
     }
-    const taking = { type: "takeBackMessage", key: now.taskKey, messageId } as const;
+    const taking = {
+      type: "takeBackMessage",
+      key: now.taskKey,
+      messageId,
+      ...(waiting?.quotes?.length && { replyQuotes: true as const }),
+    } as const;
     const out = await (
       engine
-        ? takeOut({ send, drafts }, key, taking, pressed, waiting?.createdAt)
+        ? takeOut({ send, drafts }, key, taking, pressed, waiting)
         : send(taking).then((back) => ({ back, editId: undefined }))
     ).catch((error: unknown) => {
       copies.discard();
@@ -170,7 +176,12 @@ export function useShelf(chat: {
     // The copy goes as its words land, in one write: an app that ends between two would bring them
     // back again.
     if (editId) {
-      if (drafts.editEnded(editId, true) && drafts.setAside(key) && mounted.current)
+      const place = { gatewayId: now.connection.gatewayId, taskKey: now.taskKey };
+      if (
+        putEditBack({ drafts, attached }, key, place, editId) &&
+        drafts.setAside(key) &&
+        mounted.current
+      )
         latest.current.onAside();
       return;
     }
@@ -191,7 +202,7 @@ export function useShelf(chat: {
     );
   };
 
-  const act = (messageId: string, command: MessageCommand) => {
+  const act: Shelf["act"] = (messageId, command, to) => {
     if (busy.current.has(messageId) || !mounted.current || AppState.currentState !== "active")
       return;
     const now = latest.current;
@@ -207,11 +218,11 @@ export function useShelf(chat: {
       return note(messageId, TASK_ACTION_WORDS.connectionChanged);
     note(messageId, null);
     busy.current.add(messageId);
-    const resend = command === "retryMessage" || command === "sendQueuedNow";
+    const resend = ["retryMessage", "sendQueuedNow", "sendQueuedWith"].includes(command);
     void (
       command === "takeBackMessage"
         ? edit(messageId)
-        : send({ type: command, key: now.taskKey, messageId })
+        : send({ type: command, key: now.taskKey, messageId, ...to } as BridgeCommand)
     )
       .then(() => {
         if (resend && mounted.current)

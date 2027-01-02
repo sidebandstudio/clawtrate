@@ -21,6 +21,7 @@ import {
 } from "react-native";
 import { BackButton } from "../components/Top.tsx";
 import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
+import { faceFor } from "../../../../packages/ui/src/run-state.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
@@ -173,7 +174,7 @@ const ConversationCell = memo(function ConversationCell({
             bot={item.bot}
             size={TOUCH.avatarRow}
             primary={item.bot.isDefault}
-            state={item.state === "done-with-failures" ? "done" : (item.state ?? "idle")}
+            state={faceFor(item.state)}
           />
         )}
         <View style={{ flex: 1, gap: 2 }}>

@@ -3,7 +3,7 @@
 // that leans on its layout and master), a slide with its notes open, and one that can't be read.
 // Dark, at 1440 and phone width. The scene is `artifact-deck` (apps/desktop/src/fixture/
 // bot-files.ts); its decks are made up and built in plain code (packages/ui/test/pptx-fixtures.ts).
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -74,6 +74,22 @@ for (const size of [WIDE, PHONE]) {
         "Photos of the bridge are on the next slide.",
       );
       await expect(page).toHaveScreenshot(`deck-notes-dark-${size.name}.png`);
+    });
+
+    test("#9417: a line break in a slide's table or notes is drawn as one", async ({ page }) => {
+      await open(page);
+      const drawn = (part: Locator) =>
+        part.first().evaluate((each: HTMLElement) => {
+          each.textContent = "Monday\nClosed";
+          return each.innerText;
+        });
+      await show(page, "crew-talk.pptx", "pptx");
+      const notes = slides(page).nth(1).locator(".pptx-notes");
+      await notes.locator("summary").click();
+      expect(await drawn(notes.locator("p"))).toBe("Monday\nClosed");
+      await open(page);
+      await show(page, "repairs-report.pptx", "pptx");
+      expect(await drawn(slides(page).locator(".pptx-table td"))).toBe("Monday\nClosed");
     });
 
     test("F-652: the line over a deck says what it leaves out", async ({ page }) => {

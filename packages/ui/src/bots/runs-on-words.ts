@@ -670,7 +670,7 @@ export function subscriptionGroups(
 export const untilWords = (until: number, now: number): string =>
   new Date(until).toDateString() === new Date(now).toDateString()
     ? clockTime(until)
-    : fullDate(until);
+    : fullDate(until, now);
 
 /**
  * A subscription's own used-up mark, from the engine's record of it: until its reset, or for now

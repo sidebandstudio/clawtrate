@@ -11,6 +11,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
   canChangeBots,
   lastRoutineLine,
+  routineChangedSince,
   routineLineShows,
   UNDO,
   UNDO_REFUSED,
@@ -31,13 +32,6 @@ export function RoutineLine({
   const now = useMinuteClock();
   const othersChat = useContext(CardEnvContext)?.othersChat === true;
   const routine = state.routines.routines.find((each) => each.id === line.checkInId);
-  // Routines can know of a newer edit made outside this chat. Only compare on this connection.
-  const superseded =
-    state.routines.status === "loaded" &&
-    state.routines.listedOn === state.connection.hello &&
-    routine?.change !== undefined &&
-    line.changeId !== undefined &&
-    routine.change !== line.changeId;
   const theirs = routine === undefined ? othersChat : routine.cantReword === true;
   // What this view's Undo of this line came to: running, or refused in the engine's words. It
   // stays running until the line says it is undone.
@@ -47,7 +41,7 @@ export function RoutineLine({
     pressed?.messageId === line.messageId ? pressed : null,
     now,
     canChangeBots(state.connection) && !(line.change === "message" && theirs),
-    !superseded && lastRoutineLine(state.transcripts, line),
+    !routineChangedSince(state, line) && lastRoutineLine(state.transcripts, line),
   );
   const { before, name, after } = routineLineParts(line, bot, shows.undoing);
   const undo = () => {

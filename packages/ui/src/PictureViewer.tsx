@@ -686,7 +686,8 @@ export function OpenablePicture({
       onClose={closeMenu}
     />
   );
-  const message = notice && <PictureMessage {...notice} onClose={forget} />;
+  // An answer can come once the menu is open again: it waits, rather than cover the items.
+  const message = !menu && notice && <PictureMessage {...notice} onClose={forget} />;
   // A saved copy's Show button belongs to the modal dialog while the picture is enlarged.
   const outside =
     !open && message && createPortal(message, document.querySelector(".app") ?? document.body);

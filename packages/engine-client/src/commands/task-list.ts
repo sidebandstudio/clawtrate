@@ -409,13 +409,15 @@ export const TASK_LIST_COMMANDS = {
     }
     const excluded = new Set<string>();
     let after: SearchedTo | null = command.after ?? null;
+    let words = command.after?.words === true;
     for (let pages = 1; ; pages += 1) {
-      const { hits, next, quick } = (await read({
+      const { hits, next, quick, apart } = (await read({
         text: command.query,
+        ...(words && { words }),
         ...(command.botId === null ? {} : { botId: command.botId }),
         limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
-        ...(after === null ? {} : { after }),
-      })) as { hits: Hit[]; next: SearchedTo | null; quick?: true };
+        ...(after === null ? {} : { after: { at: after.at, id: after.id } }),
+      })) as { hits: Hit[]; next: SearchedTo | null; quick?: true; apart?: true };
       // The list holds every task that is not archived: a hit in any other is left out and counted,
       // but for one the engine says is archived when those are asked for too, and one of a list still
       // on its way.
@@ -453,12 +455,26 @@ export const TASK_LIST_COMMANDS = {
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }
+      // Nothing among the newest messages has the words side by side: those that hold each of them
+      // are looked for from the start. Never both in one list, where common words would push out the
+      // message that says it as typed.
+      if (
+        apart &&
+        !command.after &&
+        found.hits.length === 0 &&
+        (next === null || pages >= SEARCH_PAGES)
+      ) {
+        words = true;
+        after = null;
+        pages = 0;
+        continue;
+      }
       if (next === null) break;
       // Each read scans a bounded run of messages: read on, up to `SEARCH_PAGES` of them.
       if (found.hits.length >= MESSAGE_SEARCH_LIMIT || pages >= SEARCH_PAGES) {
         found.truncated = true;
         // An engine from before stops its bots for long pages: it isn't asked for all of them.
-        if (command.readsOn && quick) found.searchedTo = next;
+        if (command.readsOn && quick) found.searchedTo = { ...next, ...(words && { words }) };
         break;
       }
       after = next;

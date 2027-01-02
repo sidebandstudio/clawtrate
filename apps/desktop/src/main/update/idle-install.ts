@@ -52,6 +52,16 @@ export type IdleHold =
   | "engine-busy"
   | "asks-password";
 
+/** Work of this Mac's engine that is no bot's run, and that a restart would cut off. */
+export const engineBusy = (engine: NonNullable<IdleFacts["engine"]>): boolean =>
+  // A move holds this app's link to another engine; runs it serves aren't in our task list.
+  engine.engineWork?.move?.state === "moving" ||
+  // Another computer brings its bots here; one that has only joined holds nothing.
+  engine.workMachines?.some((machine) => machine.bringing === true) === true ||
+  engine.engineImport !== undefined ||
+  engine.engineAgents?.some((agent) => agent.installing || agent.signingIn) === true ||
+  engine.accounts.accounts.some((account) => account.ownSigningIn);
+
 /**
  * The work an install or a restart would end now, one list for every look and for the quit: a run
  * at work, an approval or question a run still going waits on, a move of bots from this Mac or to
@@ -63,16 +73,7 @@ export function workHold(
   if (!engine) return null;
   // The quit's own count: a bot with a run going (`quitQuestion`).
   if (workingBotIds(engine).length > 0) return "bot-working";
-  if (
-    // A move holds this app's link to another engine; runs it serves aren't in our task list.
-    engine.engineWork?.move?.state === "moving" ||
-    // Another computer brings its bots here; one that has only joined holds nothing.
-    engine.workMachines?.some((machine) => machine.bringing === true) ||
-    engine.engineImport !== undefined ||
-    engine.engineAgents?.some((agent) => agent.installing || agent.signingIn) ||
-    engine.accounts.accounts.some((account) => account.ownSigningIn)
-  )
-    return "engine-busy";
+  if (engineBusy(engine)) return "engine-busy";
   // A question whose run has ended outlives the restart, so only a live run's request holds it.
   return Object.values(engine.tasksByBot)
     .flat()

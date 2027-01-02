@@ -1,7 +1,8 @@
 // A message the person sent, found by search (#2906): its row says "You to" the bot it went to, in
 // the line it draws and in its accessible name, so two bots' tasks of one title and one message
 // give two results that say which bot each opens. A bot's message names the bot, and so does a
-// message another bot sent in the person's place (#4355), as the chat names it.
+// message another bot sent in the person's place (#4355), as the chat names it. The same palette
+// draws the routines held here, on the engine (#9333).
 import {
   emptyActivity,
   initialState,
@@ -379,4 +380,51 @@ it("#3896: a bot's main conversation is Main in its message and task results, as
   await search("main", []);
   const [task] = tree!.root.findAllByProps({ "data-kind": "task" });
   expect(task!.props["aria-label"]).toBe(`Task Main, Mia, ${clockTime(NOW - 5 * MINUTE)}`);
+});
+
+const onEngine = (routines: Partial<ClawtrateState["routines"]>): ClawtrateState => ({
+  ...state,
+  connection: { ...state.connection, engine: true, computer: "this Mac" },
+  routines: {
+    ...state.routines,
+    status: "loaded",
+    routines: [
+      ["r1", "Evening tidings", "ada", true],
+      ["r2", "Tidings", "otto", false],
+      ["r3", "Water the garden", "ada", true],
+      ["r4", "Tidings of a bot no longer here", "gone", true],
+    ].map(([id, name, botId, enabled]) => ({ id, name, botId, enabled, nextRunAt: null }) as never),
+    ...routines,
+  },
+});
+
+it("#9333: on the engine a routine is found by its name, the one named by the words first, and opens", async () => {
+  await search("tidings", [], onEngine({}));
+  const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-routines" });
+  const rows = group!.findAllByProps({ role: "option" }).filter((row) => row.props["aria-label"]);
+  expect(rows.map((row) => row.props["aria-label"])).toEqual([
+    "Routine Tidings, Otto, off. Opens routine.",
+    "Routine Evening tidings, Ada, on. Opens routine.",
+  ]);
+  await act(() => (rows[0]!.props.onClick as () => void)());
+  expect(opened).toEqual([{ kind: "routine", botId: "otto", id: "r2" }]);
+});
+
+it("#9332: a routine is found by words that stand apart in its name", async () => {
+  await search("tidings evening", [], onEngine({}));
+  const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-routines" });
+  expect(text(group!)).toContain("Evening tidings");
+});
+
+it("#9333: routines that couldn't be read are said to be missing, and one that is still being read isn't", async () => {
+  const lines = () => {
+    const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-routines" });
+    return group ? text(group) : null;
+  };
+  await search("quince", [], onEngine({ status: "error", routines: [] }));
+  expect(lines()).toContain("Couldn't load routines.");
+  await act(() => tree!.update(palette(onEngine({ status: "error" }))));
+  expect(lines()).toContain("Couldn't refresh routines. Showing the ones loaded before.");
+  await act(() => tree!.update(palette(onEngine({ status: "loading", routines: [] }))));
+  expect(lines()).toBeNull();
 });

@@ -46,6 +46,7 @@ import {
 import {
   canChangeBots,
   lastRoutineLine,
+  routineChangedSince,
   madeJobWords,
   madeLineShows,
   OPEN,
@@ -283,7 +284,7 @@ export function BotLine({
       mine,
       now,
       canChange,
-      lastRoutineLine(state.transcripts, line),
+      !routineChangedSince(state, line) && lastRoutineLine(state.transcripts, line),
     );
     return (
       <Frame
@@ -462,7 +463,7 @@ export function SettingChangeLine({
 const centred = { textAlign: "center" } as const;
 
 /** The time, a minute at a time while `on`: a removed routine's Undo goes at its line's `until`. */
-function useMinuteClock(on: boolean): number {
+export function useMinuteClock(on: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!on) return;

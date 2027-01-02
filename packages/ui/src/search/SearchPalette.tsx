@@ -78,7 +78,7 @@ import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { shortcutKeys } from "../shortcut-keys.ts";
-import { findIn, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
+import { findIn, findNamed, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   itemOf,
   MISSING,
@@ -130,6 +130,7 @@ import {
   type FilesState,
 } from "./files.ts";
 import { AppTile } from "../apps/AppTile.tsx";
+import { ordered, omittedWords } from "../routines/words.ts";
 import { keptApps } from "../apps/nav.ts";
 import { useChangedChats, useNewMessages } from "./changed-chats.ts";
 import "./search.css";
@@ -266,7 +267,7 @@ const SAVED_NOTE: Partial<Record<SavedMark["state"], NonNullable<Row["note"]>>> 
 
 /** A name with the characters the device found drawn in medium weight. */
 function Marked({ text, query }: { text: string; query: string }) {
-  const at = findIn(text, query);
+  const at = findNamed(text, query);
   if (!at) return <bdi>{text}</bdi>;
   return (
     <bdi>
@@ -1500,7 +1501,7 @@ export function SearchPalette({
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
       const rows = [...appearance.saved, ...THEMES]
-        .filter((theme) => !filter || findIn(theme.name, filter))
+        .filter((theme) => !filter || findNamed(theme.name, filter))
         .map((theme): Row => ({
           key: `theme:${theme.id}`,
           kind: "theme",
@@ -1629,11 +1630,11 @@ export function SearchPalette({
       };
     };
     const botRows = listedBotsNow
-      .filter((bot) => findIn(bot.name, query))
+      .filter((bot) => findNamed(bot.name, query))
       .map((bot) => botRow(bot, botName(bot.id)));
     for (const home of elsewhere)
       for (const bot of home.bots)
-        if (findIn(bot.name, query))
+        if (findNamed(bot.name, query))
           botRows.push(botRow(bot, home.names.get(bot.id) ?? bot.name, home));
     out.push({
       id: "bots",
@@ -1649,7 +1650,7 @@ export function SearchPalette({
     });
 
     const appRows: Row[] = keptApps(state.apps ?? [])
-      .filter((app) => findIn(app.name, query))
+      .filter((app) => findNamed(app.name, query))
       .map((app) => ({
         key: `app:${app.id}`,
         kind: "app",
@@ -1672,7 +1673,7 @@ export function SearchPalette({
     });
 
     const taskRows: Row[] = tasks
-      .filter((task) => findIn(task.title, query))
+      .filter((task) => findNamed(task.title, query))
       .map((task: Task) => {
         // No title: a drop reads only the key, and a drag can leave the app.
         const link = taskLinkMarkdown({ key: task.key, title: "" }, linkGateway);
@@ -1698,7 +1699,7 @@ export function SearchPalette({
     for (const { id: homeId, on, bots, names, tasks: theirs } of elsewhere)
       for (const task of theirs) {
         const bot = bots.find((each) => each.id === task.botId);
-        if (!bot || !findIn(task.title, query)) continue;
+        if (!bot || !findNamed(task.title, query)) continue;
         const name = names.get(bot.id) ?? bot.name;
         taskRows.push({
           key: `task:${homeId}:${task.key}`,
@@ -1791,11 +1792,13 @@ export function SearchPalette({
     out.push(filesGroup());
 
     const linkRows: Row[] = links
-      .filter((link) => findIn(link.address, query))
-      .map((link) => {
+      .flatMap((link) => {
         const task = taskByKey.get(link.sessionKey);
-        const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
-        const title = task?.title ?? link.sessionKey;
+        // A chat settled while it is open has left the list, and can't be opened from here.
+        return task && findIn(link.address, query) ? [{ link, task }] : [];
+      })
+      .map(({ link, task }) => {
+        const { botId, title } = task;
         const rowKey = `link:${link.sessionKey}:${link.messageId}:${link.address}`;
         return {
           key: rowKey,
@@ -1817,12 +1820,12 @@ export function SearchPalette({
               {
                 botId,
                 sessionKey: link.sessionKey,
-                sessionId: task?.sessionId ?? null,
+                sessionId: task.sessionId,
                 messageId: link.messageId,
                 timestamp: null,
                 role: link.role,
               },
-              task !== undefined,
+              true,
               title,
             ),
         };
@@ -1837,7 +1840,7 @@ export function SearchPalette({
       searching: false,
     });
 
-    if (routinesAsked) out.push(routinesGroup());
+    out.push(routinesAsked ? routinesGroup() : keptRoutinesGroup());
 
     const engineHere = state.connection.engine === true;
     // Text size is no page of Settings: its keys are in the list of shortcuts.
@@ -2153,6 +2156,48 @@ export function SearchPalette({
       };
     }
 
+    function routineRow(routine: Pick<RoutineHit, "id" | "name" | "botId" | "enabled">, why = "") {
+      const owner = botName(routine.botId);
+      const state = routine.enabled ? "On" : "Off";
+      return {
+        key: `routine:${routine.id}`,
+        kind: "routine",
+        name: `Routine ${routine.name}, ${owner}, ${state.toLowerCase()}. Opens routine.`,
+        lead: (
+          <span className="s-icon">
+            <ClockIcon />
+          </span>
+        ),
+        first: <Marked text={routine.name} query={query} />,
+        second: `${owner} · ${state}${why}`,
+        hint: "Open routine",
+        open: () => onOpen({ kind: "routine", botId: routine.botId, id: routine.id }),
+      } satisfies Row;
+    }
+
+    /** On the engine: the routines held here, found by name. */
+    function keptRoutinesGroup(): Group {
+      const { status, routines: kept, omitted } = state.routines;
+      const rows = ordered(kept.filter((routine) => botsById.has(routine.botId)))
+        .filter((routine) => findNamed(routine.name, query))
+        .map((routine) => ({ ...routineRow(routine), ...nameRank(routine.name, query) }));
+      const failed = status === "error";
+      return {
+        id: "routines",
+        name: "Routines",
+        count: rows.length,
+        lines: failed
+          ? [kept.length > 0 ? SEARCH_WORDS.routinesStale : SEARCH_WORDS.routinesFailed]
+          : [],
+        ...(failed && { tone: "danger" as const }),
+        sections: [
+          { line: omitted > 0 ? omittedWords(omitted, where) : null, rows: rankRows(rows) },
+        ],
+        actions: [],
+        searching: connected && kept.length === 0 && (status === "idle" || status === "loading"),
+      };
+    }
+
     function routinesGroup(): Group {
       const base = { id: "routines" as const, name: "Routines" };
       if (routines.status === "offline") return notDrawn(base);
@@ -2170,28 +2215,13 @@ export function SearchPalette({
       const { last, more } = routines;
       const total = last.total ?? routines.routines.length;
       const rows: Row[] = routines.routines.map((routine) => {
-        const owner = botName(routine.botId);
         const onlyId =
           findIn(routine.id, query) !== null &&
           !findIn(routine.name, query) &&
           !findIn(routine.description, query) &&
           !findIn(routine.botId, query) &&
-          !findIn(owner, query);
-        const state = routine.enabled ? "On" : "Off";
-        return {
-          key: `routine:${routine.id}`,
-          kind: "routine",
-          name: `Routine ${routine.name}, ${owner}, ${state.toLowerCase()}. Opens routine.`,
-          lead: (
-            <span className="s-icon">
-              <ClockIcon />
-            </span>
-          ),
-          first: <Marked text={routine.name} query={query} />,
-          second: `${owner} · ${state}${onlyId ? ` · Matched its id, ${routine.id}` : ""}`,
-          hint: "Open routine",
-          open: () => onOpen({ kind: "routine", botId: routine.botId, id: routine.id }),
-        };
+          !findIn(botName(routine.botId), query);
+        return routineRow(routine, onlyId ? ` · Matched its id, ${routine.id}` : "");
       });
       // Only what a person acts on, or a paging that stopped, has a line.
       const lines: string[] = [];
@@ -2388,6 +2418,8 @@ export function SearchPalette({
     where,
     gatewayName,
     routinesAsked,
+    state.routines,
+    connected,
     tasks,
     linkGateway,
     taskByKey,
@@ -2871,11 +2903,9 @@ export function SearchPalette({
             placeholder={
               choosing
                 ? "Filter themes"
-                : routinesAsked
-                  ? SEARCH_WORDS.placeholder
-                  : state.connection.apps
-                    ? SEARCH_WORDS.placeholderWithApps
-                    : SEARCH_WORDS.placeholderOnEngine
+                : state.connection.apps && !routinesAsked
+                  ? SEARCH_WORDS.placeholderWithApps
+                  : SEARCH_WORDS.placeholder
             }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"

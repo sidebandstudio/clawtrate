@@ -4,8 +4,8 @@ import { clockTime } from "../checkins/commands.ts";
 import { ownZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import { ownersTurn, wordsMayManage } from "../turns/speaker.ts";
-import { tokensText, weekOf } from "../turns/week-limit.ts";
-import { isOffered, type LimitWindow, type SubscriptionLimits } from "../wire/frames.ts";
+import { holding, tokensText, weekOf } from "../turns/week-limit.ts";
+import { isOffered, type LimitWindow, type ShellSubscription } from "../wire/frames.ts";
 import { defineTool, refuse } from "./tool.ts";
 
 const NOT_THEIRS = "Only a Manager or the owner can see this.";
@@ -20,7 +20,10 @@ function called({ id, name, windowMinutes }: LimitWindow): string {
   return windowMinutes === undefined ? "limit" : `${Math.round(windowMinutes / 60)}-hour limit`;
 }
 
-function left(limits: SubscriptionLimits | null, zone: string): string {
+function left({ limits, out }: Pick<ShellSubscription, "limits" | "out">, zone: string): string {
+  // A run can meet the limit after the last percentage was read, so that one is no longer so.
+  if (out !== null)
+    return out.until === null ? "used up for now" : `used up, resets ${clockTime(out.until, zone)}`;
   if (limits === null) return "its program hasn't said what is left yet";
   if (limits.none) return "its program gives no plan limits for this sign-in";
   const windows = limits.windows.flatMap((window) => {
@@ -40,9 +43,11 @@ export const readUsage = defineTool({
   name: "read_usage",
   description:
     "Reads how much of each of the person's plans is used and left, when each limit resets, and how " +
-    'many tokens each bot used this week. Call it for "how much have I used?", "how much is left?" ' +
-    'or "am I close to my limit?". It changes nothing. It has no amounts of money. Answer with the ' +
-    "numbers that were asked for, in a sentence or two.",
+    'many tokens each bot used this week. Call it for "how much have I used?" or "am I close to my ' +
+    'limit?". "How much is left?" with nothing more means their plan too: call it, look nowhere ' +
+    "else, and don't add what else they may mean. It isn't for a question about something else, " +
+    "such as disk space or a budget in a file. It changes nothing. It has no amounts of money. " +
+    "Answer with the numbers that were asked for, in a sentence or two.",
   input: {},
   run(_input, context) {
     const { record, turnId } = context;
@@ -58,7 +63,7 @@ export const readUsage = defineTool({
       .shell(at)
       .subscriptions.filter(({ agent }) => isOffered(agent))
       .filter(({ limits, out, isDefault }) => limits !== null || out !== null || !isDefault)
-      .map((each) => `- ${subscriptionName(each)}: ${left(each.limits, zone)}.`);
+      .map((each) => `- ${subscriptionName(each)}: ${left(each, zone)}.`);
     const week = weekOf(at);
     const bots = record
       .view((state) =>
@@ -68,7 +73,7 @@ export const readUsage = defineTool({
           .map((bot) => ({
             name: bot.name,
             tokens: state.weekUse(bot.id, week).tokens,
-            limit: bot.weekLimit?.tokens,
+            limit: holding(bot, at)?.tokens,
           })),
       )
       .filter(({ tokens }) => tokens > 0)

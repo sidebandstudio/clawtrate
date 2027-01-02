@@ -67,6 +67,20 @@ function inLine(children: PhrasingContent[]): PhrasingContent[] {
   return out;
 }
 
+/** A `<br>` in a line of `tree` as the line break it is, where every other tag stays undrawn. */
+export function breakTags(tree: Root): void {
+  const parents: Parents[] = [tree];
+  while (parents.length > 0) {
+    const parent = parents.pop()!;
+    const children: Nodes[] = parent.children;
+    for (const [at, child] of children.entries()) {
+      if ("children" in child) parents.push(child);
+      else if (child.type === "html" && !HOLDS_BLOCKS.has(parent.type) && BREAK.test(child.value))
+        children[at] = { type: "break" };
+    }
+  }
+}
+
 /**
  * Reads the raw HTML in a bot's reply, `source` parsed as `tree`, as the chat shows it: a tag or a
  * comment in a line as text, a block of tags as code, and a comment on lines of its own not at all

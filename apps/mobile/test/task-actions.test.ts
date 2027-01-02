@@ -456,7 +456,8 @@ describe("a deleted task's question answers", () => {
     const files: string[] = [];
     forgetDeletedTask(
       { drafts, questions, attached: { drop: (draft) => void files.push(draft) } },
-      "gateway-a|agent:otto:disk",
+      { gatewayId: "gateway-a", target: 0 },
+      "agent:otto:disk",
     );
     expect(files).toEqual(["gateway-a|agent:otto:disk"]);
     expect(questions.get(deleted).choices).toEqual({});

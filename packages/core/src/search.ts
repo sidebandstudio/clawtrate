@@ -54,8 +54,11 @@ export type MessageHit = {
   settled?: true;
 };
 
-/** On the engine, the last message a search read: it goes on with the ones sent before it. */
-export type SearchedTo = { at: number; id: string };
+/**
+ * On the engine, the last message a search read: it goes on with the ones sent before it. With
+ * `words`, as it was read: for messages that hold each word, as none held them side by side.
+ */
+export type SearchedTo = { at: number; id: string; words?: true };
 
 export type MessageSearch = {
   hits: MessageHit[];

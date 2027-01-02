@@ -48,6 +48,8 @@ async function page() {
   const drafts = await import("../src/kept-drafts.ts");
   const quotes = await import("../src/quotes.ts");
   const files = await import("../src/kept-files.ts");
+  // As a start of the app does.
+  drafts.undoJoins();
   const arrive = () => composer.followDraft(scope, "garden", bot, chat);
   return { ...drafts, ...composer, ...quotes, ...files, arrive };
 }
@@ -200,4 +202,62 @@ it("#8376: words storage didn't take stay when the stand-in's same draft arrives
   refuse = undefined;
   here.arrive();
   expect(here.readDraft(to)).toContain(`${words} tonight`);
+});
+
+/** The stand-in's whole draft for Yan, and another one in the listed chat for the bot itself. */
+function seedBoth() {
+  seed();
+  const file = { id: "d", fileName: "d.txt", mimeType: "text/plain", sizeBytes: 3 };
+  const quote = { id: "beans", title: "Notes", text: "Beans last", where: null, cut: false };
+  saved.set(name("entry", to), "null\nPick the beans");
+  saved.set(name("tasks", to), JSON.stringify(["beans-chat"]));
+  saved.set(name("held-files", to), JSON.stringify([file]));
+  saved.set(name("quotes", to), JSON.stringify({ quotes: [quote] }));
+}
+
+it("#7926: both messages are there once wherever the app ends as they join, with their files, links and passages", async () => {
+  seedBoth();
+  const cuts = [new Map(saved)];
+  const first = await page();
+  record = () => cuts.push(new Map(saved));
+  first.arrive();
+  record = undefined;
+  expect(cuts.length).toBeGreaterThan(10);
+  for (const [i, cut] of cuts.entries()) {
+    saved = new Map(cut);
+    for (const opened of ["once", "twice"]) {
+      const next = await page();
+      next.arrive();
+      const at = `change ${i}, opened ${opened}`;
+      // The one for Yan names Yan: nobody else gets it unsaid.
+      expect(next.readDraft(next.draftHome(to)), at).toBe(`Pick the beans\n\n@Yan ${words}`);
+      expect(next.keptDraft(from), at).toBe("");
+      const files = next.keptFilesOf(scope, chat).map((file) => file.key);
+      expect(files.toSorted(), at).toEqual(["a", "b", "c", "d"]);
+      const passages = next.quotesAt({ gatewayId: "garden", taskKey: chat });
+      expect(passages.map(({ id }) => id).toSorted(), at).toEqual(["beans", "plan"]);
+      const tasks = JSON.parse(saved.get(name("tasks", to))!) as string[];
+      expect(tasks.toSorted(), at).toEqual(["beans-chat", "garden-chat"]);
+      expect(saved.has(name("joining", to)), at).toBe(false);
+    }
+  }
+});
+
+it("#7926: with no room to join them both stay as they are, and one sent meanwhile doesn't come back", async () => {
+  saved.set(name("entry", from), "null\n" + words);
+  saved.set(name("entry", to), "null\nPick the beans");
+  const before = new Map(saved);
+  refuse = name("joining", to);
+  const here = await page();
+  here.arrive();
+  expect(saved).toEqual(before);
+  expect(here.readDraft(here.draftHome(to))).toBe(words);
+  // Sent from the box, which is empty then.
+  here.writeEntry(here.draftHome(to), "", false, "", null);
+  refuse = undefined;
+  for (const _ of ["once", "twice"]) {
+    const next = await page();
+    next.arrive();
+    expect(next.readDraft(next.draftHome(to))).toBe("Pick the beans");
+  }
 });

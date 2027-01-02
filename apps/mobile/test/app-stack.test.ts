@@ -300,7 +300,15 @@ vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
 vi.mock("../src/components/BotCopy.tsx", async (load) => ({
   ...(await load<object>()),
   ImportSheet: "ImportSheet",
-  DuplicateSheet: ({ bot, onClose }: { bot: Bot; onClose: (copy: null) => void }) => {
+  DuplicateSheet: ({
+    bot,
+    onClose,
+    onMaking,
+  }: {
+    bot: Bot;
+    onClose: (copy: null) => void;
+    onMaking: (making: boolean) => void;
+  }) => {
     useEffect(() => {
       native.duplicateSheets++;
       native.modals++;
@@ -309,7 +317,7 @@ vi.mock("../src/components/BotCopy.tsx", async (load) => ({
         native.modals--;
       };
     }, []);
-    return createElement("DuplicateSheet", { bot, onClose });
+    return createElement("DuplicateSheet", { bot, onClose, onMaking });
   },
 }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -2584,6 +2592,21 @@ describe("F-207: a tapped notification", () => {
       paired("", "unnamed.example.ts.net"),
     ]);
     expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
+  });
+
+  it("#9400: puts Duplicate away so its chat shows, but not while the copy is being made", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    native.base = pair(machines, 1);
+    const { root } = await draw();
+    await press(shown(root, "Home"), "onDuplicate");
+    const sheet = () => host(root, "DuplicateSheet");
+    await act(async () => sheet()[0]!.props.onMaking(true));
+    await act(async () => native.tapped!(tap));
+    expect(sheet()).toHaveLength(1);
+    await act(async () => sheet()[0]!.props.onMaking(false));
+    await act(async () => native.tapped!({ ...tap, taskId: second.key }));
+    expect(sheet()).toHaveLength(0);
+    expect(shown(root, "Chat").props.name).toBe(second.key);
   });
 
   function endedAndOther(withApp = false) {

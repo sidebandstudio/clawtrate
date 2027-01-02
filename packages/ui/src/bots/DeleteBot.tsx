@@ -48,6 +48,7 @@ import {
   ROUTINES_STOP,
   routinesUndoLine,
   routineStopLine,
+  TEAM_ROUTINES_PAUSE,
   undoable,
   undoLine,
   waitingLine,
@@ -555,7 +556,7 @@ export function DeleteBot({
               ))}
             </ul>
             {routines.on.some((each) => each.lead !== undefined) && (
-              <p className="b-hint">Team routines pause until you check the team.</p>
+              <p className="b-hint">{TEAM_ROUTINES_PAUSE}</p>
             )}
             {undo && <p className="b-hint">{routinesUndoLine(routines)}</p>}
           </div>

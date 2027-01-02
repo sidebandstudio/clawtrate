@@ -21,6 +21,7 @@ import { createAttached } from "../src/attached.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { QUESTION_WORDS } from "../../../packages/ui/src/cards/question-draft.ts";
 import { questionKey } from "../src/question-drafts.ts";
 import { linkedOn } from "../src/engine.ts";
 import { homeWork } from "../src/lists.ts";
@@ -1869,6 +1870,8 @@ describe("a bot's question card in a chat on the engine", () => {
       scrollTo.mockClear();
       await keyboard("keyboardWillShow");
       await press(all(renderer, before)[0]!);
+      // Its run is over, so a choice goes only with Send.
+      if (before.startsWith("question-option")) await press(one(renderer, "question-send"));
       if (before !== "answer-clear")
         await settle(
           () => transcript().questions.find((card) => card.id === id)?.status === "answered",
@@ -1880,6 +1883,24 @@ describe("a bot's question card in a chat on the engine", () => {
       expect(scrollTo).not.toHaveBeenCalled();
     },
   );
+
+  it("#9374: after Stop, a question says its answer goes as a new message, and a choice sends nothing until Send as new message", async () => {
+    const { chat, renderer, transcript } = await asked();
+    const { runId } = transcript().questions[0]!;
+    expect(textOf(one(renderer, "question-card"))).not.toContain("This run ended.");
+    await act(async () => {
+      await chat.session.apply({ type: "stopRun", key: chat.key, runId: runId! });
+      await until(() => transcript().runs.find((run) => run.id === runId)?.state === "stopped");
+    });
+    expect(textOf(one(renderer, "question-card"))).toContain(QUESTION_WORDS.runOver(false));
+    expect(one(renderer, "question-send").props.accessibilityLabel).toBe(QUESTION_WORDS.sendNew);
+    await press(one(renderer, "question-option-A"));
+    await act(() => sleep(100));
+    expect(chat.sent("request.answer")).toEqual([]);
+    await press(one(renderer, "question-send"));
+    await settle(() => chat.sent("request.answer").length === 1);
+    await settle(() => transcript().runs.length === 2);
+  });
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
@@ -2053,6 +2074,7 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     const { renderer, chat, runtime, storage } = await askAgain();
     await press(all(renderer, "question-own")[0]!);
     await press(one(renderer, "question-option-A"));
+    await press(one(renderer, "question-send"));
     await waitForScreen(() => all(renderer, "question-own").length === 1);
     await press(one(renderer, "question-own"));
     expect(one(renderer, "composer-field").props.value).toBe("");
@@ -2089,6 +2111,7 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       else {
         await own(1);
         await press(all(renderer, end === "option" ? "question-option-A" : "question-dismiss")[0]!);
+        if (end === "option") await press(one(renderer, "question-send"));
       }
       await waitForScreen(() => all(renderer, "question-own").length === 1);
       expect(field().value).toBe("Sandwiches");
@@ -3436,5 +3459,59 @@ describe("Slack and Discord in the open chat", () => {
     expect(words()).toBe("");
     expect(sent).toMatchObject([{ type: "readServiceWaits" }]);
     expect(textOf(renderer.root)).toContain("Open Clawtrate on your computer.");
+  });
+});
+
+/** The phone presses while its connection is dead; the Mac stops the run; the phone comes back. */
+async function stoppedMeanwhile(pressed: (renderer: ReactTestRenderer) => Promise<void>) {
+  const { chat, renderer, transcript } = await asked();
+  const runId = transcript().questions[0]!.runId!;
+  const mac = await peer(chat.address);
+  await until(() => mac.client.state.connection.status === "connected");
+  await mac.apply({ type: "openSession", key: chat.key });
+  await until(() => mac.client.state.transcripts[chat.key]?.status === "ready");
+  chat.held.rewrite = (frame) => {
+    if (frame.kind === "request.answer" && chat.me.sockets.length === 1)
+      chat.me.sockets[0]!.socket.terminate();
+  };
+  await pressed(renderer);
+  await settle(() => chat.me.client.state.connection.status === "reconnecting");
+  await mac.apply({ type: "stopRun", key: chat.key, runId });
+  await until(
+    () =>
+      mac.client.state.transcripts[chat.key]!.runs.find((r) => r.id === runId)?.state === "stopped",
+  );
+  const runs = mac.client.state.transcripts[chat.key]!.runs.length;
+  await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+  await settle(() => chat.me.client.state.connection.status === "connected");
+  await act(() => sleep(300));
+  return {
+    before: runs,
+    after: mac.client.state.transcripts[chat.key]!.runs.length,
+    renderer,
+    chat,
+  };
+}
+
+describe("an answer that arrives after Stop", () => {
+  const over = "The run that asked is over. You can still send your answer as a new message.";
+
+  it("#9367: a choice pressed before Stop starts no new run, and the card says why", async () => {
+    const { before, after, renderer } = await stoppedMeanwhile((renderer) =>
+      press(one(renderer, "question-option-A")),
+    );
+    expect(after).toBe(before);
+    expect(textOf(renderer.root)).toContain(over);
+  });
+
+  it("#9367: typed words sent before Stop start no new run, and stay in the field", async () => {
+    const { before, after, renderer } = await stoppedMeanwhile(async (renderer) => {
+      await focusField(renderer);
+      await act(async () => one(renderer, "composer-field").props.onChangeText("By the coast"));
+      await press(one(renderer, "send"));
+    });
+    expect(after).toBe(before);
+    expect(textOf(renderer.root)).toContain(over);
+    expect(one(renderer, "composer-field").props.value).toBe("By the coast");
   });
 });

@@ -15,7 +15,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { addLinkWords } from "../src/link-words.ts";
 import { SearchPalette } from "../src/search/SearchPalette.tsx";
@@ -1182,7 +1182,12 @@ describe("#6463: Settings › Computer use says where a task still has access", 
 });
 
 describe("#6661: Settings › Computer use tells tasks of one title apart", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  // The days it says are read against today.
+  beforeEach(() => void vi.useFakeTimers({ now: AT + 3_600_000, toFake: ["Date"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
   const FINCH = bot("finch", "Finch", { canUseMac: false });
   const LARK = bot("lark", "Lark", { canUseMac: false });
   const AT = new Date(2026, 11, 28, 2, 10, 4).getTime();

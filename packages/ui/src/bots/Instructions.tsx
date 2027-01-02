@@ -356,7 +356,8 @@ export function useHasUnsaved(
 
 /** What a file's last save or check came to, said in its sheet. */
 type Outcome =
-  | { kind: "written" }
+  /** `hash` is the file as it was saved: another device may write it again since. */
+  | { kind: "written"; hash: string }
   | { kind: "changed"; now: InstructionRead; again: boolean }
   | { kind: "unknown"; error: string }
   | { kind: "failed"; error: string };
@@ -463,7 +464,7 @@ export function useInstructionsEditor({
   const settleSaved = (now: InstructionRead) => {
     const file = now.name;
     setDraft(file, { text: now.text, base: now });
-    setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
+    setOutcomes((current) => ({ ...current, [file]: { kind: "written", hash: now.hash } }));
   };
   // A lost reply may leave a draft whose whole text is already on the computer.
   const settleRead = useEffectEvent(

@@ -222,7 +222,13 @@ export function AppHistory({
                         `app-restore-${app.id}`,
                         W.restore,
                         name,
-                        () => void run({ type: "restoreApp", appId: app.id, stamp }),
+                        () =>
+                          void run({
+                            type: "restoreApp",
+                            appId: app.id,
+                            removedAt: app.removedAt,
+                            stamp,
+                          }),
                       )}
                       {button(`app-purge-${app.id}`, W.purge, name, () => void purge(app))}
                     </Row>

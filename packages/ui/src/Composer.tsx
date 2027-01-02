@@ -18,10 +18,10 @@ import {
   UNTITLED_THREAD,
   THREAD_DRAG_TYPE,
   threadChip,
+  withoutThreadLinks,
   withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
-  botIdFromSessionKey,
   MAX_QUOTES,
   quotedMessage,
   HostReplyLost,
@@ -100,7 +100,7 @@ import {
   type HandTo,
 } from "./hand-to.ts";
 import { modalOver } from "./bots/on-top.ts";
-import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
+import { askedWhere, botOfChat, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
@@ -144,6 +144,8 @@ import {
   markArrived,
   finishMove,
   moveKept,
+  beginJoin,
+  endJoin,
   needsRecipient,
   keptNeedsRecipient,
   typedHere,
@@ -276,6 +278,8 @@ import {
   openQuestion,
   ON_ITS_WAY_WORDS,
   mustChoose,
+  pausedOnTeam,
+  queuedWords,
   secretAsked,
   sendName,
   shelfMessages,
@@ -609,9 +613,12 @@ export function followDraft(
   const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
   const marks = privateCopies(was, now);
   // Storage can't speak for words it didn't take.
-  const moved = unkeptDrafts().has(now)
+  const isOnlyHere = unkeptDrafts().has(now);
+  const tried = isOnlyHere
     ? "join"
     : moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
+  // With no room to join them safely both stay as they are, unless the other is in this window alone.
+  const moved = tried === "join" && !beginJoin(was, now) && !isOnlyHere ? false : tried;
   if (moved === true && holds(there)) {
     Object.assign(there, { text: "", handTo: null, chips: [], tasks: [], files: [], names: [] });
     theirs.length = 0;
@@ -680,6 +687,7 @@ export function followDraft(
   keepFiles(scope, to, [...there.files, ...files]);
   moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
+  endJoin(now);
   return text === drawn;
 }
 
@@ -2380,7 +2388,7 @@ export function Composer({
   const teamHeld = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.teamHeld,
   );
-  const teamWait = teamHeld ? `${bot.name} is paused on this team. Sends after Resume.` : null;
+  const teamWait = teamHeld ? pausedOnTeam(bot.name) : null;
   const taskListed = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.some((task) => task.key === taskKey) === true,
   );
@@ -4734,10 +4742,18 @@ export function Composer({
       if (last.trim() || replies?.length || sent?.length) {
         event.preventDefault();
         // Trailing whitespace can belong to a quoted table's last row.
-        const back = recalled(last);
+        const links = (pending ? undefined : item?.links) ?? [];
+        const keys = links.map(({ key }) => key);
+        const back = recalled(withoutThreadLinks(last, keys));
         const words = trimTyped(back.words);
         setText(words, { answers: null });
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
+        // A chat that is gone by now says so on its chip, by the title the message gives it.
+        setTitlesSeen((seen) => ({
+          ...Object.fromEntries(links.map(({ key, title }) => [key, title])),
+          ...seen,
+        }));
+        setTaskKeys(() => keys);
         bringBack(place, back.quotes, replies);
         if (sent?.length) {
           // Sent ids can't be reused. Each place blocks Send until recovered, replaced or removed.
@@ -6551,9 +6567,6 @@ function isLive(run: Run): boolean {
 }
 
 /** What a queued message waits for: the run before it, or the update the engine just started on. */
-const queuedWords = (runsHeld: boolean) =>
-  runsHeld ? "Sends after the update" : "Sends when it's done";
-
 /** The chat's waiting messages that its run can't be told, by whose words it holds (`waitingApart`). */
 export const useWaitingApart = (taskKey: string | undefined): string[] | undefined =>
   useClawtrateSelector(
@@ -6565,9 +6578,9 @@ export const useWaitingApart = (taskKey: string | undefined): string[] | undefin
 
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
-  const { bots, accounts, workMachines, connection } = useClawtrateState();
-  const bot = bots.find((each) => each.id === botIdFromSessionKey(taskKey));
-  return askedWhere(meantFor, bot, accounts, workMachines, connection);
+  const state = useClawtrateState();
+  const { accounts, workMachines, connection } = state;
+  return askedWhere(meantFor, botOfChat(state, taskKey), accounts, workMachines, connection);
 }
 
 function AskedWhere({ meantFor, taskKey }: { meantFor: MeantFor; taskKey: string }) {

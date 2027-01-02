@@ -11,7 +11,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { memoryEdits } from "../../../packages/ui/src/memory/memory-edits.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { countedHolds } from "../src/holds.ts";
-import { createDrafts, memoryKey } from "../src/drafts.ts";
+import { createDrafts, pageKey } from "../src/drafts.ts";
 import { memoryEditor, MemoryList } from "../src/components/MemoryList.tsx";
 import { folderWords } from "../../../packages/ui/src/live.ts";
 import { connected, plainClient, plainBot } from "./fixtures/plain-state.ts";
@@ -564,6 +564,6 @@ describe("a memory that couldn't be saved", () => {
     await first.drafts.saveBeforePairing();
     const again = phone(storage);
     await again.drafts.ready;
-    expect(again.drafts.memory(memoryKey({ gatewayId: "studio" }, otto)!)).toBeNull();
+    expect(again.drafts.page(pageKey("memory", { gatewayId: "studio" }, otto)!)).toBeNull();
   });
 });

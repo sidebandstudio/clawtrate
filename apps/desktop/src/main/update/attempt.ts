@@ -85,5 +85,5 @@ export function attemptOutcome(
         : quit?.attempt === time
           ? { quit: "finished" as const, ...(quit.ms !== undefined && { quitMs: quit.ms }) }
           : { quit: "not-finished" as const };
-  return { kind, target, from, track, running, ...quitRecord };
+  return { kind, target, from, track, running, time, ...quitRecord };
 }

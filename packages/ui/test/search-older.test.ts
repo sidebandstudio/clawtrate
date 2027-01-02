@@ -154,6 +154,7 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
       scopes: [],
     },
     discovery: { status: "ready" },
+    routines: { status: "ready", routines: [], omitted: 0 },
     bots: [{ id: "ada", name: "Ada" }],
     tasksByBot: {},
     transcripts: {},
@@ -209,8 +210,14 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
   };
 }
 
-const news = (at: Awaited<ReturnType<typeof open>>, items: object[], text = "") =>
+const news = (
+  at: Awaited<ReturnType<typeof open>>,
+  items: object[],
+  text = "",
+  tasksByBot: object = {},
+) =>
   at.news({
+    tasksByBot,
     transcripts: {
       chat: {
         ...emptyActivity,
@@ -557,12 +564,9 @@ it("#5362: a chat left out of several parts of a search counts once", () => {
 
 it("#8909: a link is found by either kind of apostrophe in its address", async () => {
   const at = await open();
-  await news(at, [
-    {
-      ...person,
-      blocks: [{ kind: "text", text: "See https://notes.example/ada's-day" }],
-    },
-  ]);
+  const listed = { key: "chat", botId: "ada", sessionId: "chat", title: "Garden" };
+  const blocks = [{ kind: "text", text: "See https://notes.example/ada's-day" }];
+  await news(at, [{ ...person, blocks }], "", { ada: [listed] });
   await at.type("ada’s");
   await at.answer(part([]));
   expect(at.shown()).toContain("https://notes.example/ada's-day");

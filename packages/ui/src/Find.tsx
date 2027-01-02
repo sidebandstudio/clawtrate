@@ -25,7 +25,7 @@ import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./rea
 import { LIVE_FOLD, openLiveFold, openTeamAnswer } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { cutBlocks } from "./work/code-lines.ts";
-import { foldCase } from "./work/fold-case.ts";
+import { foldAccents, foldCase } from "./work/fold-case.ts";
 
 const ALL = "clawtrate-find";
 const CURRENT = "clawtrate-find-current";
@@ -72,9 +72,10 @@ function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Eleme
  * reads as it is rendered: a phrase matches across inline markup (bold, a link,
  * inline code) inside one block, but never runs on from one block into the next
  * or across a line break. What matches `skip` under `root` is not read, and no match runs across it.
+ * `fold` is how letters are compared, and keeps every offset.
  */
-export function findRanges(root: Element, needle: string, skip?: string): Range[] {
-  const query = foldCase(needle);
+export function findRanges(root: Element, needle: string, skip?: string, fold = foldCase): Range[] {
+  const query = fold(needle);
   if (!query) return [];
   const ranges: Range[] = [];
   const cache = new Map<Element, boolean>();
@@ -85,7 +86,7 @@ export function findRanges(root: Element, needle: string, skip?: string): Range[
   let words = "";
   const search = () => {
     if (!words) return;
-    const text = foldCase(words);
+    const text = fold(words);
     let first = 0;
     let offset = 0;
     while (offset < text.length) {
@@ -148,7 +149,7 @@ export function findRanges(root: Element, needle: string, skip?: string): Range[
  */
 function findInChat(root: Element | null, needle: string): Range[] {
   if (!root) return [];
-  const ranges = findRanges(root, needle, UNSEEN);
+  const ranges = findRanges(root, needle, UNSEEN, foldAccents);
   const folded = [...root.querySelectorAll(".reply-code > pre")].flatMap((pre) => {
     const count = foldedMatches(cutBlocks.get(pre)?.text ?? "", needle);
     if (count === 0) return [];

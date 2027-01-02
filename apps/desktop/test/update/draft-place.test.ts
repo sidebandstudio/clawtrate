@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DraftPlace } from "@clawtrate/core";
+import { observeUpdates } from "../../src/main/chat-updates.ts";
 import { draftPlaceFile } from "../../src/main/draft-place.ts";
 
 const place: DraftPlace = {
@@ -68,8 +69,19 @@ it("#8165: unwritable notes fail quietly without touching other files", async ()
   expect(await readFile(blocked, "utf8")).toBe("no room");
 });
 
-it("#8165: a release with chat updates off makes no call and opens no note", async () => {
-  const { installDraftReturn } = await import("../../src/main/install-draft-return.ts");
+/** The app's side of it, in a build with the switch off. */
+async function switchedOff() {
+  vi.resetModules();
+  vi.doMock("../../src/main/chat-updates.ts", () => ({ CHAT_UPDATES: false, observeUpdates }));
+  try {
+    return await import("../../src/main/install-draft-return.ts");
+  } finally {
+    vi.doUnmock("../../src/main/chat-updates.ts");
+  }
+}
+
+it("#8165: a build with chat updates off makes no call and opens no note", async () => {
+  const { installDraftReturn } = await switchedOff();
   const register = vi.fn();
   const root = await folder();
   expect(await installDraftReturn(root, register)).toBe(false);
@@ -78,7 +90,7 @@ it("#8165: a release with chat updates off makes no call and opens no note", asy
 });
 
 it("#8165: on, off and on leaves the note and the draft alone while off", async () => {
-  const { installDraftReturn } = await import("../../src/main/install-draft-return.ts");
+  const { installDraftReturn } = await switchedOff();
   const root = await folder();
   const original = join(root, "words");
   await writeFile(original, "untouched");

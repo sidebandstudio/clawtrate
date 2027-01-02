@@ -7,6 +7,7 @@ import { z } from "zod";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, timeOnDays, type Schedule } from "../checkins/schedule.ts";
 import { isOver, type ListedCheckIn, type ShownCheckIn } from "../checkins/state.ts";
+import { listedZone } from "../situation.ts";
 import type { CommitResult } from "../types.ts";
 import type { RoutineChange, TaskLine } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
@@ -189,6 +190,12 @@ function change(
 
 const said = (text: string, line: Line): ToolResult => ({ text, title: line.name });
 
+/** How the turn of a routine's last sent message went, which may have failed since it was sent. */
+const lastRunOf = (context: ToolContext, each: ListedCheckIn) =>
+  each.lastStatus === "sent"
+    ? context.record.view((state) => state.turn(state.lastSentRun(each.id)?.turnId ?? "")?.status)
+    : undefined;
+
 /** A routine as list_routines gives it. */
 const entryOf = (context: ToolContext, each: ListedCheckIn) => ({
   id: each.id,
@@ -206,6 +213,7 @@ const entryOf = (context: ToolContext, each: ListedCheckIn) => ({
     each.lastStatus !== null && {
       last_run: {
         state: each.lastStatus,
+        run: lastRunOf(context, each),
         noted: clockTime(each.lastRunAt, lineZone(each.schedule)),
       },
     }),
@@ -220,9 +228,9 @@ export const listRoutines = defineTool({
     "Lists your routines: the messages you are sent at set times, which the person sees on the " +
     "Routines page, whoever made them, oldest first. Returns JSON: routines, each one's id, name, " +
     "whether it is on, paused or finished (a one-time one whose time came), when it runs, its " +
-    "next run, how its last one went (sent, skipped or failed) and when that was noted, and the " +
-    "start of its message, as many " +
-    "whole ones as fit; left_out, how many more did not; and next, where this part stopped while " +
+    "next run, how its last one went (sent, skipped or failed) and when that was noted, for one " +
+    "sent also its run (queued, running, finished, stopped or failed), and the start of its " +
+    "message, as many whole ones as fit; left_out, how many more did not; and next, where this part stopped while " +
     "any are left out, else null: call again with it as after for the rest. A routine added or put " +
     "back between two parts comes in the next one, so by the last part you were given every one " +
     "you have, though one put back can come twice. Changes nothing.",
@@ -324,7 +332,7 @@ export const resumeRoutine = defineTool({
 function scheduleOf({ days, time, time_zone }: { days: Day[]; time: string; time_zone: string }) {
   const at = TIME.exec(time);
   if (at === null) return TIME_REFUSED;
-  if (!ZONES.has(time_zone)) return ZONE_REFUSED;
+  if (!ZONES.has(listedZone(time_zone) ?? "")) return ZONE_REFUSED;
   const numbers = [...new Set(days.map((day: Day) => ROUTINE_DAYS.indexOf(day)))].sort(
     (a, b) => a - b,
   );

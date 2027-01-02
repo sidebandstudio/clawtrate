@@ -2,6 +2,7 @@ import type { Bot } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type SVGProps } from "react";
 import { composing } from "./held-keys.ts";
 import { BackIcon, ChevronIcon, CloseIcon, PlusIcon, SearchIcon } from "./icons.tsx";
+import { folded } from "./menu-rows.ts";
 
 /** "All N bots" is offered from this many bots on. */
 export const ALL_BOTS_FROM = 5;
@@ -64,7 +65,7 @@ export function useAllBots(off: boolean) {
       setTerm("");
     }
   }
-  const needle = open ? term.trim().toLowerCase() : "";
+  const needle = open ? folded(term.trim()) : "";
   return {
     open: open && !off,
     term,
@@ -79,8 +80,7 @@ export function useAllBots(off: boolean) {
       setTerm("");
     },
     /** Whether the filter lets a bot through: its name or its role. */
-    accepts: (bot: Bot) =>
-      !needle || `${bot.name} ${bot.theme ?? ""}`.toLowerCase().includes(needle),
+    accepts: (bot: Bot) => !needle || folded(`${bot.name} ${bot.theme ?? ""}`).includes(needle),
   };
 }
 

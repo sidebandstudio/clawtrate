@@ -10,6 +10,8 @@
 // does with a message sent into a running turn is in packages/engine-client and
 // e2e-engine/send-modes.spec.ts.
 
+import { mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import {
   AttachmentStore,
   gatewayStamp,
@@ -26,6 +28,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { RETRY_MAX_MS } from "@clawtrate/engine-client";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { peer } from "../../../packages/engine-client/test/engine.ts";
+import { queuedWords } from "../../../packages/ui/src/live.ts";
 import { addQuote, quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import {
@@ -1265,7 +1268,7 @@ describe("#4719: a message pressed while the last one is still sending", () => {
     expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
   });
 
-  it("#4719: Edit on it with passages is refused in the engine's words, so none is lost, and it still goes with them", async () => {
+  it("#9368: Edit on it with passages gives back its words and its passages, and it doesn't go", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
     await stillSending(task, drawn);
@@ -1274,19 +1277,17 @@ describe("#4719: a message pressed while the last one is still sending", () => {
     await press(one(drawn, "send"));
     await settle(() => all(drawn, "outgoing-takeBackMessage").length === 1);
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => all(drawn, "outgoing-note").length === 1);
-    expect(texts(drawn, "outgoing-note")).toEqual([
-      "Edit this message on a device that supports reply quotes.",
+    await settle(() => field(drawn).props.value === "Read them first");
+    expect(all(drawn, "outgoing-note")).toHaveLength(0);
+    const { gatewayId } = task.chat.me.client.state.connection;
+    expect(quotesAt({ gatewayId, taskKey: task.chat.key }).map((each) => each.text)).toEqual([
+      "looks dry",
     ]);
-    expect(field(drawn).props.value).toBe("");
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending", "Sends when it's done"]);
 
     await act(() => task.chat.held.release());
-    await settle(() => engineSent(task).length === 3);
-    expect(task.chat.sent("message.send").at(-1)).toMatchObject({
-      text: "Read them first",
-      quotes: [{ text: "looks dry" }],
-    });
+    await settle(() => task.transcript().outbox.length === 0);
+    await act(() => sleep(50));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
   });
 
   it("#4719: a reply chosen again while the last one still sends stays once that one went", async () => {
@@ -1928,7 +1929,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(written.filter((each) => each.split("Later").length > 2)).toEqual([]);
   });
 
-  it("#6526: one with passages is refused before a copy is kept, so a relaunch can't take it out without them", async () => {
+  it("#9368: one with passages, also from another device, is kept with them before it leaves the chat, and comes back with them", async () => {
     const storage = memoryStorage();
     const { set } = storage;
     const written: string[] = [];
@@ -1948,18 +1949,23 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
         text: "Is it",
         mode: "auto",
         attachmentIds: [],
-        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "" }],
+        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "Sure?" }],
       });
     });
     await settle(() => queued(task).length === 1);
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => all(drawn, "outgoing-note").length === 1);
-    expect(texts(drawn, "outgoing-note")).toEqual([
-      "Edit this message on a device that supports reply quotes.",
-    ]);
-    expect(written.filter((each) => each.includes('"edits"'))).toEqual([]);
-    expect(takes(task)).toEqual([]);
-    expect(queued(task)).toEqual(["Is it"]);
+    await settle(() => field(drawn).props.value === "Is it");
+    expect(all(drawn, "outgoing-note")).toHaveLength(0);
+    expect(written.find((each) => each.includes('"edits"'))).toContain("looks dry");
+    expect(takes(task)).toHaveLength(1);
+    const { gatewayId } = task.chat.me.client.state.connection;
+    expect(
+      quotesAt({ gatewayId, taskKey: task.chat.key }).map(({ text, reply }) => [
+        text,
+        reply?.comment,
+      ]),
+    ).toEqual([["looks dry", "Sure?"]]);
+    await settle(() => queued(task).length === 0);
   });
 
   it("F-067: a queued reply offers no Edit, which would lose the message it answers, and goes with its parent; Edit still takes back a queued message that replies to none", async () => {
@@ -2089,5 +2095,99 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
       expect(inside - controls).toBeGreaterThanOrEqual(44);
       await act(async () => drawn.renderer.unmount());
     }
+  });
+});
+
+describe("#9374: what a waiting message waits for", () => {
+  const withTwo = async (script: ScriptStep[][]) => {
+    const pace = paced();
+    const chat = await engineChat(script, {
+      agent: { clock: pace.clock },
+      look: async () => ({ found: true, signedIn: true }),
+    });
+    const waiting = () => chat.me.client.state.transcripts[chat.key]!.outbox.at(-1);
+    const say = (text: string, mode: "auto" | "queue") =>
+      chat.session.apply({
+        ...{ type: "sendMessage", key: chat.key, text, mode, attachmentIds: [] },
+      } as BridgeCommand);
+    return { pace, chat, waiting, say };
+  };
+  const shown = (renderer: ReactTestRenderer) => {
+    const named = (test: (id: string) => boolean) =>
+      renderer.root.findAll(
+        (node) => typeof node.type === "string" && test(String(node.props.testID ?? "")),
+      );
+    return {
+      caption: named((id) => id === "outgoing-caption")
+        .map((node) => node.props.children)
+        .join(),
+      buttons: named((id) => /^outgoing-[a-z]+[A-Z]/u.test(id)),
+    };
+  };
+
+  it("#9374: one whose subscription was removed asks whether to go with the bot's own now, and Send sends it there", async () => {
+    const { pace, chat, waiting, say } = await withTwo([WORKING, WORKING]);
+    const { client } = chat.me;
+    const plan = async (name: string) => {
+      const home = join(realpathSync(join(chat.home, "..")), name);
+      mkdirSync(home);
+      const added = await client.command("subscription.add", {
+        agent: "codex",
+        name,
+        home,
+      } as never);
+      const id = (added as { made: string[] }).made[0]!;
+      await client.call("agents.look", { subscription: id } as never);
+      return id;
+    };
+    const work = await plan("Work");
+    const spare = await plan("Spare");
+    await client.command("bot.update", { botId: chat.botId, subscription: work } as never);
+    await say("Water the beds.", "auto");
+    await say("Which bed is dry?", "queue");
+    await until(() => waiting()?.status === "queued");
+    await client.command("subscription.remove", {
+      subscriptionId: work,
+      moveBotsTo: spare,
+    } as never);
+    await pace.next();
+    await until(() => waiting()?.meantFor !== undefined);
+    const renderer = await drawOver(chat, chatScreen(chat), { createNodeMock });
+    const { caption, buttons } = shown(renderer);
+    expect(caption).toMatch(/This was meant for .*Work\. Send it with .*Spare instead\?/u);
+    expect(buttons.map((each) => each.props.testID)).toEqual([
+      "outgoing-sendQueuedWith",
+      "outgoing-takeBackMessage",
+      "outgoing-cancelQueued",
+    ]);
+    const latest = () => client.state.transcripts[chat.key]!.runs.at(-1)?.state;
+    expect(latest()).toBe("queued");
+    await act(async () => buttons[0]!.props.onPress({ nativeEvent: {} }));
+    await act(() => until(() => latest() === "running"));
+    expect(shown(renderer).buttons).toEqual([]);
+  });
+
+  it("#9374: a bot paused on its team, and an update, each say so under the waiting message", async () => {
+    const { chat, waiting, say } = await withTwo([WORKING, WORKING]);
+    await say("Water the beds.", "auto");
+    await say("Which bed is dry?", "queue");
+    await until(() => waiting()?.status === "queued");
+    const renderer = await drawOver(chat, chatScreen(chat), { createNodeMock });
+    expect(shown(renderer).caption).toBe(queuedWords(false));
+    const { store } = chat.me.client;
+    await act(async () => store.update((state) => ({ ...state, runsHeld: true as const })));
+    expect(shown(renderer).caption).toBe(queuedWords(true));
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        tasksByBot: {
+          [chat.botId]: state.tasksByBot[chat.botId]!.map((task) => ({
+            ...task,
+            teamHeld: true as const,
+          })),
+        },
+      })),
+    );
+    expect(shown(renderer).caption).toContain("is paused on this team. Sends after Resume.");
   });
 });

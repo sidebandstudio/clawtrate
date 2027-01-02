@@ -19,6 +19,7 @@ import type {
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
+import { isGivenName, PLAIN_GIVEN_NAME } from "./bot-file.ts";
 import {
   MAX_MEMORY_BYTES,
   type MemoryChange,
@@ -3842,9 +3843,13 @@ export const REFERENCE_NEEDS_CHECK = "Update Clawtrate on your bots' machine bef
 /** The longest file a person gives a bot to use (#3857), as the engine takes it. */
 export const MAX_REFERENCE_BYTES = 1024 * 1024;
 
-/** A file's name in a bot's `references/`: one plain name. */
+/** A file's name in a bot's `references/`; the engine says which it takes for a new one. */
 const referenceName = (value: unknown): string => {
-  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value))
+  if (
+    typeof value !== "string" ||
+    value.length > 255 ||
+    (!PLAIN_GIVEN_NAME.test(value) && !isGivenName(value))
+  )
     throw new Error("invalid file name");
   return value;
 };
@@ -4626,8 +4631,12 @@ function searchQuery(value: unknown): string {
 }
 
 function searchedTo(value: unknown): SearchedTo {
-  const { at, id: message } = record(value, "search");
-  return { at: count(at, Number.MAX_SAFE_INTEGER, "search"), id: id(message, "search") };
+  const { at, id: message, words } = record(value, "search");
+  return {
+    at: count(at, Number.MAX_SAFE_INTEGER, "search"),
+    id: id(message, "search"),
+    ...(words === true && { words: true }),
+  };
 }
 
 /** Refused, never dropped: a command that names anything else is not the one it says it is. */

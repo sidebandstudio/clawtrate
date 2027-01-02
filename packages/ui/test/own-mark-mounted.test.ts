@@ -34,6 +34,7 @@ const copied: string[] = [];
 vi.mock("../src/copied.tsx", () => ({
   useCopied: () => ({ copied: false, copy: async (text: string) => copied.push(text) }),
   CopyFace: ({ children }: { children: React.ReactNode }) => children,
+  CopySaid: () => null,
 }));
 vi.mock("../src/ConnectScreen.tsx", async () => {
   const react = await import("react");

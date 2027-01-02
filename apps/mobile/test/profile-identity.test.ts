@@ -27,6 +27,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import type * as Picker from "../src/components/CreaturePicker.tsx";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
+import { createDrafts } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
 import type * as MobileRuntime from "../src/runtime.ts";
 import type { ProfilePictureSave } from "../src/runtime.ts";
@@ -111,6 +113,7 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
     send,
     redactExcerpt: (s: string) => s,
     redact: (s: string) => s.replaceAll("sensitive", "•••"),
+    drafts: createDrafts(memoryStorage()),
   });
   capture.mockReset().mockResolvedValue(creaturePng);
   const otherProfileReads = new Promise<never>(() => {});
@@ -671,4 +674,39 @@ it("F-037: opening and cancelling keeps a photo; a failed capture never sends a 
   expect(ui.text()).toContain("Couldn't draw that picture.");
   expect(ui.host("creature-shellfolk").props.accessibilityState.checked).toBe(true);
   expect(ui.send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["another app was opened", "disconnected"],
+  ["the connection dropped", "reconnecting"],
+] as const)("#9406: after %s, a name being typed is still there", async (_, status) => {
+  const ui = await profile(null, true);
+  const { connection, discovery } = ui.state();
+  await ui.press("profile-edit");
+  await ui.type("Coral");
+  for (const now of [status, "connecting"] as const) {
+    ui.change({ connection: { ...connection, status: now } });
+    await ui.show(ui.bot);
+  }
+  const next = { ...shown, connectedAt: shown.connectedAt + 1 };
+  ui.change({
+    connection: { ...connection, ...next },
+    discovery: { ...discovery, botsRead: next },
+  });
+  await ui.show(ui.bot);
+  expect(ui.host("profile-name-field").props.value).toBe("Coral");
+  await ui.press("profile-edit-save");
+  expect(ui.send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "renameBot", name: "Coral", seen: "Meadow" }),
+  );
+});
+
+it("#9406: a picture being chosen is still there after another app was opened", async () => {
+  const ui = await profile(null, true);
+  const { connection } = ui.state();
+  await ui.press("profile-change-picture");
+  await ui.press("creature-lantern");
+  ui.change({ connection: { ...connection, status: "disconnected" } });
+  await ui.show(ui.bot);
+  expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
 });

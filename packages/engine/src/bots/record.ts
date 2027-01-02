@@ -139,6 +139,7 @@ import {
   needsSubscription,
   STILL_ARRIVING,
   stopTeamWorkOnDelete,
+  neverBegan,
   stopTurn,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -867,6 +868,7 @@ export function stoppingRemoval(
     if (turn === undefined) continue;
     const stopped = stopTurn(turn);
     events.push(...stopped.events);
+    if (turn.status === "queued") events.push(...neverBegan(state, turn));
     effects.push(...stopped.effects);
   }
   return { events: [...events, ...removed.events], effects: [...effects, ...removed.effects] };

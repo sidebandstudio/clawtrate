@@ -357,6 +357,7 @@
       "appUpdates.restart",
       "appUpdates.setBackgroundDownload",
       "appUpdates.setIdleInstall",
+      "appUpdates.thisMac",
       "appearance.adjustTheme",
       "appearance.chooseExtended",
       "appearance.conflictCopy",

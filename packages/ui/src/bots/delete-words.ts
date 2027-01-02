@@ -174,6 +174,8 @@ export function waitingLine(
 
 /** Over the routines a delete stops, each with when it is due (#6708). */
 export const ROUTINES_STOP = "Routines that will stop";
+/** Under them where one is a routine of a team. */
+export const TEAM_ROUTINES_PAUSE = "Team routines pause until you check the team.";
 export const routineStopLine = (routine: BotRoutinesNow["on"][number], now: number): string => {
   const due = dueWords(routine, now);
   const name =

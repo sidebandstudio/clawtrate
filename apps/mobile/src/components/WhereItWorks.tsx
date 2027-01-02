@@ -6,6 +6,7 @@
 // says so in its chats, with Choose…. The iPhone is never one of these machines: Works on lists
 // only what the engine says works for it.
 import {
+  DEFAULT_MODEL,
   gatewayStamp,
   modelsThere,
   withModelsOf,
@@ -43,7 +44,11 @@ import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { computerLabel, machineName } from "../../../../packages/ui/src/format.ts";
 import { startInstead } from "../../../../packages/ui/src/bots/reviewed-start.ts";
 import { moveLine } from "../../../../packages/ui/src/bots/rule-words.ts";
-import { RUNS_ON_WORDS, subscriptionName } from "../../../../packages/ui/src/bots/runs-on-words.ts";
+import {
+  endsTriesLine,
+  RUNS_ON_WORDS,
+  subscriptionName,
+} from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import {
   agentWord,
   machineNote,
@@ -52,7 +57,7 @@ import {
   useWhatStays,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
-import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
+import { firstModel, modelsOf } from "../../../../packages/ui/src/bots/words.ts";
 import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { readsEarlier, runsOnLead } from "../presentation/runs-on.ts";
@@ -288,6 +293,24 @@ export function MoveSheet({
     canMove && to === null && sheet.same && account && binding
       ? startInstead(state.accounts, account, binding, { bot: shown.name, held: only })
       : null;
+  const offered = withModelsOf(state.accounts, chosen);
+  const keeps =
+    binding !== undefined &&
+    choice?.agent === binding.provider &&
+    !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
+  const first = choice ? firstModel(offered, choice.agent, false, only) : null;
+  // The Mac asks which model there. Here it is the first, said before Move.
+  const listed =
+    canMove && to === null && sheet.same && choice && !keeps && instead === null
+      ? modelsOf(offered, choice.agent)
+      : [];
+  const row = listed.find((each) => each.id === first);
+  // The program's own default says what it is today, or only which listed model it starts on.
+  const starts =
+    row?.id === DEFAULT_MODEL && row.today === undefined
+      ? listed.find((each) => each.id === row.startingModelId)
+      : row;
+  const startsOn = starts?.id === DEFAULT_MODEL ? starts.today : (starts?.name ?? starts?.id);
   const move = async (withoutAsking?: string) => {
     if (!canMove || choice === undefined) return;
     setBusy(true);
@@ -296,11 +319,6 @@ export function MoveSheet({
     // Another subscription on this computer is the Mac's Runs on (`RunsOnSheet`), which the engine
     // takes before it has looked at that sign-in; a move between computers is judged on what the
     // engine found signed in there.
-    const offered = withModelsOf(state.accounts, choice.account);
-    const keeps =
-      binding !== undefined &&
-      choice.agent === binding.provider &&
-      !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
     try {
       await send(
         to === null && sheet.same
@@ -309,11 +327,7 @@ export function MoveSheet({
               botId: bot.id,
               account: choice.account,
               provider: choice.agent,
-              model:
-                instead?.model ??
-                (keeps ? binding.model : null) ??
-                firstModel(offered, choice.agent, false, only) ??
-                "",
+              model: instead?.model ?? (keeps ? binding.model : null) ?? first ?? "",
               effort: instead ? instead.effort : keeps ? binding.effort : null,
               ...yes,
               stamp,
@@ -330,6 +344,7 @@ export function MoveSheet({
     }
   };
   const muted = foregroundStyle(c["text-muted"]);
+  const ends = canMove ? endsTriesLine(state.tasksByBot, [bot.id]) : null;
   const reads =
     sheet.same && choice && provider && choice.agent !== provider
       ? readsEarlier(agentWord(choice.agent))
@@ -396,9 +411,11 @@ export function MoveSheet({
                 </UIText>
               }
               footer={
+                ends !== null ||
                 reads !== null ||
                 chats !== null ||
                 instead !== null ||
+                startsOn !== undefined ||
                 sheet.states.length > 0 ||
                 (error !== null && sheet.away === null) ? (
                   <VStack alignment="leading" spacing={6}>
@@ -410,6 +427,18 @@ export function MoveSheet({
                     {chats !== null ? (
                       <Words color="text-muted" sub testID="move-bot-models">
                         {redact(chats)}
+                      </Words>
+                    ) : null}
+                    {ends !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-ends">
+                        {ends}
+                      </Words>
+                    ) : null}
+                    {startsOn !== undefined ? (
+                      <Words color="text-muted" sub testID="move-bot-starts">
+                        {[`${RUNS_ON_WORDS.itsModel(startsOn)}.`, starts?.note]
+                          .filter(Boolean)
+                          .join(" ")}
                       </Words>
                     ) : null}
                     {instead !== null ? (

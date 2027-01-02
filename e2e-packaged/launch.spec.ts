@@ -284,9 +284,11 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On both, `chatOnScreen` says which chat is on screen, by its id, or none, and `setUnsent` says
   // what the window holds that a quit would lose.
   // Only on a Mac, `haptic` asks for a tap on the trackpad, and `macPermissions` reads whether macOS
-  // lets the app see and use the screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // lets the app see and use the screen, and opens the page of each in System Settings.
+  // `onRestartWarning` answers the menu with what a restart would lose (#8174). `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
-  // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
+  // whether it could be written (#6853). `draftPlace` keeps which chat and which part of a draft was
+  // selected, for the start after an update (#8165). `copiedTheme` reads the theme in it for the first picture
   // (#6863). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
@@ -296,6 +298,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "copiedTheme",
     "desktopUpdates",
     "draftCopy",
+    "draftPlace",
     "draftsAre",
     "draftsChanged",
     "gatewayWelcomeSeen",
@@ -314,6 +317,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onLowPower",
     "onMenuShortcut",
     "onMenuUndo",
+    ...(process.platform === "darwin" ? ["onRestartWarning"] : []),
     "onState",
     "onStatePatch",
     "onThermalState",
@@ -631,16 +635,21 @@ test("F-735: Settings and New Task do the same thing once by menu or keyboard", 
   }
 });
 
-test("#8164: the packaged app exposes no chat update list, saves no versions and shows no batch controls", async () => {
-  expect(
-    await page.evaluate(() => {
+test("#9097: the packaged app updates this Mac from the chat, and has no batch controls", async () => {
+  const offered = () =>
+    page.evaluate(async () => {
       const { desktopUpdates } = (
         window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
       ).clawtrateHost;
-      return "computers" in desktopUpdates;
-    }),
-  ).toBe(false);
-  expect(existsSync(join(USER_DATA, "computer-versions.json"))).toBe(false);
+      return {
+        computers: "computers" in desktopUpdates,
+        thisMac: "thisMac" in desktopUpdates,
+        last: (await desktopUpdates.thisMac?.get())?.last,
+      };
+    });
+  const mac = process.platform === "darwin";
+  // The app's side of it loads just after the window.
+  await expect.poll(offered).toEqual({ computers: true, thisMac: mac, ...(mac && { last: null }) });
   await expect(page.getByRole("button", { name: /^(Update all|Review updates)$/ })).toHaveCount(0);
 });
 

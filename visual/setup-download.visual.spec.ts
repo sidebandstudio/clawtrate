@@ -172,6 +172,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(codex).toContainText("Run this in Terminal instead.");
       await expect(codex.locator("code")).toHaveText("codex login");
       await expect(codex.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+      // Copy says "Copied." for a moment only.
+      await expect(page.locator("[data-copied]")).toHaveCount(0);
       await picture(page, "sign-in-other-ways", size.name);
 
       // Run by hand, Codex's own sign-in ends the one that waited: the look leads.
@@ -283,6 +285,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(copilot.getByText(again)).toHaveCount(0);
       expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
       await openCode.scrollIntoViewIfNeeded();
+      // Copy says "Copied." for a moment only.
+      await expect(page.locator("[data-copied]")).toHaveCount(0);
       await picture(page, "npm-on-windows", size.name);
     });
   });
@@ -338,6 +342,8 @@ for (const size of [SMALLEST, SIZES.find(({ name }) => name === "phone")!]) {
         expect((await copied()).at(-1)).toBe(line);
       }
       await agentRow(page, "copilot").scrollIntoViewIfNeeded();
+      // Copy says "Copied." for a moment only.
+      await expect(page.locator("[data-copied]")).toHaveCount(0);
       await picture(page, "windows-sign-in-line", size.name);
     });
   });

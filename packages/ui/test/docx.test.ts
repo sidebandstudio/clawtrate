@@ -1265,3 +1265,54 @@ describe("Word review notes", () => {
     expect(inlinesOf(doc.blocks).find((each) => each.kind === "comment")?.comment?.text).toBe(text);
   });
 });
+
+const clause = (text: string, num: number) =>
+  `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${num}"/></w:numPr></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+const words = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+const clauseNumbering = (second: string) =>
+  `<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/>${second}</w:num></w:numbering>`;
+
+async function numbers(second: string) {
+  const body =
+    clause("Rent", 1) + clause("Deposit", 1) + words("Both parties agree.") + clause("Repairs", 2);
+  const doc = await readDocx(zip(docxFiles({ body, numbering: clauseNumbering(second) })));
+  return doc.blocks.flatMap((block: Block) =>
+    block.kind === "list" ? block.items.map((each) => each.label) : [],
+  );
+}
+
+async function accepted(second: string) {
+  const body = clause("Rent", 1) + second + clause("Repairs", 1);
+  const doc = await readDocx(zip(docxFiles({ body, numbering: clauseNumbering("") })));
+  return doc.blocks.flatMap((block: Block) =>
+    block.kind === "list" ? block.items.map((each) => each.label) : [],
+  );
+}
+
+// Word keeps one count for every list made from the same definition (w:abstractNum), unless a list
+// says where it starts.
+describe("numbered clauses in a Word document", () => {
+  it("#9418: a list that says it starts at 1 starts there", async () => {
+    const restart = '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>';
+    expect(await numbers(restart)).toEqual(["1.", "2.", "1."]);
+  });
+
+  it("#9418: a list of the same definition goes on from the one before it, as in Word", async () => {
+    expect(await numbers("")).toEqual(["1.", "2.", "3."]);
+  });
+
+  it("#9418: an untouched list counts each of its items", async () => {
+    expect(await accepted(clause("Deposit", 1))).toEqual(["1.", "2.", "3."]);
+  });
+
+  it("#9418: a clause deleted with tracked changes takes no number, as changes are shown accepted", async () => {
+    const deleted = `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:rPr><w:del w:id="1" w:author="Ada" w:date="2026-12-01T10:00:00Z"/></w:rPr></w:pPr><w:del w:id="2" w:author="Ada" w:date="2026-12-01T10:00:00Z"><w:r><w:delText>Deposit</w:delText></w:r></w:del></w:p>`;
+    expect(await accepted(deleted)).toEqual(["1.", "2."]);
+  });
+
+  it("#9418: a page break kept inside a deleted paragraph still starts its page", async () => {
+    const kept = `<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada" w:date="2026-12-01T10:00:00Z"/></w:rPr></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
+    const doc = await readDocx(zip(docxFiles({ body: words("Rent") + kept + words("Repairs") })));
+    expect(doc.blocks.filter((each) => each.kind === "page")).toHaveLength(1);
+  });
+});

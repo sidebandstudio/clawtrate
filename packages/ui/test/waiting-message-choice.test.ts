@@ -8,6 +8,7 @@ import {
   type ClawtrateState,
   type GatewayAccount,
   type OutgoingMessage,
+  type Task,
   type WorkMachine,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -83,6 +84,7 @@ const row = (message: Partial<OutgoingMessage>, more: { closed?: boolean } = {})
   const state: ClawtrateState = {
     ...initialState,
     bots: [ada()],
+    tasksByBot: { ada: [{ key: "0198-beds" } as Task] },
     accounts: { ...initialState.accounts, ...on("codex:spare") },
   };
   const bridge = { getState: () => state, subscribe: () => () => {} } as unknown as ClawtrateBridge;
@@ -96,7 +98,7 @@ const row = (message: Partial<OutgoingMessage>, more: { closed?: boolean } = {})
       bridge,
       children: createElement(ShelfRow, {
         message: waiting,
-        taskKey: "agent:ada:beds",
+        taskKey: "0198-beds",
         ...{ stopping: false, asking: false, steers: true, engine: true, ...more },
         ...{ act: () => {}, onTakenBack: () => {}, onNotice: () => {} },
       }),

@@ -556,6 +556,7 @@ export function BotSettings({
           name={name}
           agent={agentName}
           skill={skill}
+          filesRev={bot.filesRev}
           unused={unusedSkills.includes(skill)}
           admin={admin}
           connection={connection}

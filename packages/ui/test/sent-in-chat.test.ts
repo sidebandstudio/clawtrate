@@ -491,6 +491,12 @@ describe("a document the bot sent in several formats, as the record says", () =>
     expect(by("all", ".md")).toEqual(["trail-report.md"]);
   });
 
+  it("#9390: search finds a name whose accents stand apart from their letters, as a Mac saves one", () => {
+    const resume = { ...pdf, name: "Résumé.pdf".normalize("NFD") };
+    const rows = sentEntries(sentList(transcript([item("a", NOW - 1, [resume])]), null).rows);
+    expect(shownSent(rows, { ...NO_FILTER, query: "résumé".normalize("NFC") })).toHaveLength(1);
+  });
+
   it("orders by the document's name with the name order", () => {
     const sorted = shownSent(entries(), { ...NO_FILTER, sort: "name" });
     expect(sorted.map(entryName)).toEqual(["Trail report", "trail-report.md"]);

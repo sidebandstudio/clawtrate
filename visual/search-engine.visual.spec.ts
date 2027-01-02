@@ -1,7 +1,7 @@
 // The search palette on the engine against approved baselines, dark, at 1440 and at phone width:
-// with nothing found, with message results, and offline. The engine can't search routines yet, so
-// the palette asks nothing of them and draws nothing of them (#2523); the fixture refuses a routine
-// search on the engine as the engine client does. The connection is made the engine's as its client
+// with nothing found, with message results, and offline. The palette
+// matches routines by name in the list held here (#9333) and asks nothing of them: the fixture refuses
+// a routine search on the engine, as the engine client does. The connection is made the engine's as its client
 // folds it (packages/engine-client/src/fold/connection.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -259,7 +259,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(field).toHaveAttribute("aria-expanded", "false");
           await expect(field).toHaveAttribute(
             "placeholder",
-            "Search bots, tasks, messages, files, links and settings",
+            "Search bots, tasks, messages, files, links, routines and settings",
           );
           await expect(palette.getByRole("status")).toBeEmpty();
           await expect(hint).toBeVisible({ visible: !!size.phone });
@@ -320,7 +320,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(field).toBeFocused();
         await expect(field).toHaveAttribute(
           "placeholder",
-          "Search bots, tasks, messages, files, links and settings",
+          "Search bots, tasks, messages, files, links, routines and settings",
         );
         await page.keyboard.type(scene.text);
         // Once nothing in view is pending, the live region speaks.

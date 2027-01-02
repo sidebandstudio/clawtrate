@@ -13,8 +13,11 @@ import { editorEntry, othersRoutineWords } from "../../../../packages/ui/src/oth
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import { runRevision } from "../../../../packages/ui/src/routines/runHistory.ts";
 import {
+  CAME_OFF,
+  isOver,
   ordered,
   omittedWords,
+  PAUSED,
   scheduleLine,
   skippedTime,
   nextRunWords,
@@ -22,6 +25,8 @@ import {
   folderWaitWords,
   waitingSince,
 } from "../../../../packages/ui/src/routines/words.ts";
+import { overWords } from "../../../../packages/ui/src/routines/over-words.ts";
+import { BRING_WORDS } from "../../../../packages/ui/src/import/words.ts";
 import { partsIn, viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
 import { capital } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -117,7 +122,8 @@ export function routineRow(
     routine.skipAction === "undo" && routine.skipAt !== undefined
       ? `Skipping ${skippedTime(routine, routine.skipAt, now)}`
       : null;
-  const status = !routine.enabled ? "Paused" : null;
+  const over = isOver(routine, now);
+  const status = !routine.enabled && !over ? "Paused" : null;
   const since = waitingSince(routine, owner, now);
   const waits = since === null ? null : redact(folderWaitWords(since, owner.name));
   return {
@@ -127,6 +133,8 @@ export function routineRow(
     skipping,
     nextZone: nextRunZoneWords(routine, now, on),
     status,
+    /** Its one time has passed: nothing is left to turn on. */
+    over,
     /** While it waits for its bot's folder, what that says in place of its next run. */
     waits,
     spoken: [
@@ -139,6 +147,14 @@ export function routineRow(
       .filter(Boolean)
       .join(", "),
   };
+}
+
+/** What the page of a routine that is off says: how its one time went, or what Resume waits for. */
+export function offWords(routine: Routine, now: number): string | null {
+  if (isOver(routine, now)) return overWords(routine, now);
+  if (routine.enabled) return null;
+  if (routine.pausedReason !== "imported") return PAUSED;
+  return routine.movedHere ? CAME_OFF : BRING_WORDS.routinePaused(routine.importedFrom);
 }
 
 const MINUTE = 60_000;

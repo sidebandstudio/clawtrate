@@ -185,6 +185,16 @@ describe("the list of chats put together from what changed", () => {
     const botId = await bot(other);
     for (const label of ["One", "Two", "Three"]) await chat(other, botId, label);
     await until(me.client, () => titles(me, botId)?.length === 3);
+    /** Both apps have every chat as its run left it: a chat is listed before its run is over. */
+    const settled = () =>
+      Promise.all(
+        [other, me].map(({ client }) =>
+          until(client, ({ tasksByBot }) =>
+            tasksByBot[botId]!.every((task) => task.isMain || task.status === "done"),
+          ),
+        ),
+      );
+    await settled();
     const keyOf = (title: string) =>
       other.client.state.tasksByBot[botId]!.find((task) => task.title === title)!.key;
     const away = async (meanwhile: () => Promise<unknown>) => {
@@ -195,6 +205,7 @@ describe("the list of chats put together from what changed", () => {
       me.client.retry();
       await vi.waitFor(() => expect(shells).not.toHaveLength(0));
       await until(me.client, () => titles(me, botId)?.join() === titles(other, botId)?.join());
+      await settled();
       expect(me.client.state.tasksByBot).toEqual(other.client.state.tasksByBot);
       return shells[0]!.tasks;
     };

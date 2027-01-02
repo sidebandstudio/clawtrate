@@ -61,7 +61,7 @@ import type { StepRef } from "./links.tsx";
 import { useWorkspaceCompare, type SentToCompare } from "./workspace-compare.tsx";
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import { REFETCH_AFTER_MS } from "./useFiles.ts";
-import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
+import { useFileWhere, useKeptRange, useReadPlace } from "./useReadPlace.ts";
 import {
   drawnKind,
   drawnPdf,
@@ -82,6 +82,7 @@ import {
 import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
 import { keepZoom, keptZoom } from "./read-places.ts";
+import { KeptRange } from "./cells-quote.ts";
 
 /** Where the file is read from. */
 /**
@@ -433,6 +434,7 @@ export function Reader({
     [wholeShown],
   );
   const pdfVersion = pdfShown ? wholeVersion : null;
+  const keptRange = useKeptRange(where, shown?.hash ?? wholeVersion);
   const [view, setView] = useReadPlace(
     where,
     null,
@@ -831,15 +833,17 @@ export function Reader({
         >
           {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
               that keeps its place for that version, as a file opened afresh does. */}
-          <ArtifactBodyView
-            key={wholeVersion}
-            phase={wholeShown}
-            name={name}
-            view="preview"
-            wrap={false}
-            onCannotDraw={() => setUndrawnPdf(pdfShown)}
-            pdfZoom={pdfZoom}
-          />
+          <KeptRange.Provider value={keptRange}>
+            <ArtifactBodyView
+              key={wholeVersion}
+              phase={wholeShown}
+              name={name}
+              view="preview"
+              wrap={false}
+              onCannotDraw={() => setUndrawnPdf(pdfShown)}
+              pdfZoom={pdfZoom}
+            />
+          </KeptRange.Provider>
         </div>
       )}
       {pdfShown && taskKey !== null && ask}
@@ -873,14 +877,16 @@ export function Reader({
               now={now}
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
-            <WorkspaceKind
-              key={shown.hash}
-              phase={current === "preview" && page !== null ? { ...drawn, text: page } : drawn}
-              name={name}
-              view={current}
-              wrap={tools.wrap}
-              onCannotDraw={() => setUndrawn(drawn)}
-            />
+            <KeptRange.Provider value={keptRange}>
+              <WorkspaceKind
+                key={shown.hash}
+                phase={current === "preview" && page !== null ? { ...drawn, text: page } : drawn}
+                name={name}
+                view={current}
+                wrap={tools.wrap}
+                onCannotDraw={() => setUndrawn(drawn)}
+              />
+            </KeptRange.Provider>
           ) : kind === "text" && markdownWhy ? (
             <>
               <p className="reader-why artifact-cut" data-testid="artifact-source-only">

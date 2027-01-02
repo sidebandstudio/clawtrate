@@ -824,7 +824,7 @@ export function useMemoryItems({
           onHold={notices.hold}
         />
       )}
-      {lost && <NotPutBack lost={lost} announce={announce} onDismiss={() => setLost(null)} />}
+      {lost && <NotPutBack lost={lost} onDismiss={() => setLost(null)} />}
       {!online && <p className="b-hint">Connect to {machineName(connection)} to read memory.</p>}
       {loadError && (
         <p role="alert">

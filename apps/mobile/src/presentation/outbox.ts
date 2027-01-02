@@ -9,7 +9,8 @@
 // pass unanswered, and Taking it back…, with nothing to press, while Take back asks. Sends when
 // it's done, Edit on the engine, Tell it now (not while the run stops or a question is pending, nor on the engine while
 // the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
-// sent, Send or Send again and Remove; Couldn't start, Try again and Delete. With a team, a waiting
+// sent, Send or Send again and Remove; one whose subscription or computer the bot left asks whether
+// to go with what the bot runs on now (Send); Couldn't start, Try again and Delete. With a team, a waiting
 // message the engine says isn't this person's to change (`cantChange`) offers none of these, and
 // someone else's is named over the first of theirs in a row (`withTeam`). A new task's first
 // message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
@@ -23,6 +24,8 @@ import {
   STOPPED_BEFORE_IT_REACHED,
   type Bot,
   type ChatServiceName,
+  type ClawtrateState,
+  type MeantFor,
   type OutgoingMessage,
   type PersonShown,
   type Run,
@@ -36,13 +39,19 @@ import {
   heldByEngine,
   ON_ITS_WAY_WORDS,
   outgoingBubbles,
+  pausedOnTeam,
   questionPending,
+  queuedWords,
   sendName,
   shelfMessages,
   steersOutside,
 } from "../../../../packages/ui/src/live.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
-import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import {
+  askedWhere,
+  botOfChat,
+  waitingComputer,
+} from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { takesChats, writtenBy } from "../../../../packages/ui/src/whose.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows, withoutSendAgain } from "./endings.ts";
@@ -55,6 +64,7 @@ export type MessageCommand =
   | "deleteMessage"
   | "cancelQueued"
   | "sendQueuedNow"
+  | "sendQueuedWith"
   | "takeBackMessage";
 
 /** The commands that only take a message away: they send nothing, so they need no write. */
@@ -64,7 +74,13 @@ export const takesAway = (command: MessageCommand) => TAKES_AWAY.has(command);
 export type CreationCommand = "retryCreation" | "dismissCreation" | "openTask" | "showTasks";
 
 /** A button under a message: its words and what it does. */
-export type OutgoingAction<C extends string = MessageCommand> = { label: string; command: C };
+export type OutgoingAction<C extends string = MessageCommand> = {
+  label: string;
+  command: C;
+  /** What `sendQueuedWith` sends it with, as its line names it. */
+  to?: SendTo;
+};
+export type SendTo = NonNullable<ReturnType<typeof askedWhere>["send"]>;
 
 export type OutgoingRow<C extends string = MessageCommand> = {
   kind: "outgoing";
@@ -103,7 +119,7 @@ export const OUTBOX_WORDS = {
   failed: "Failed to send",
   notStarted: "Couldn't start",
   notSent: "Not sent",
-  queued: "Sends when it's done",
+  queued: queuedWords(false),
   held: "Held until you answer",
   /** Where a question this phone doesn't answer, or an approval, is answered. */
   answerElsewhere: "Answer it in Clawtrate on your computer.",
@@ -126,6 +142,34 @@ export const outboxWords = (on?: string) =>
         unconfirmed: `${atStart(on)} took it, but the chat doesn't show it`,
         checkingTask: `No answer from ${on} yet. Checking whether the task was made…`,
       };
+
+/** What holds a chat's waiting messages on the engine, as the Mac's shelf reads it. */
+export type Holds = {
+  /** What one that can't run on what it was sent for asks. */
+  asks: (meant: MeantFor) => ReturnType<typeof askedWhere>;
+  /** The line of a bot that is paused on the chat's team. */
+  paused: string | null;
+  runsHeld: boolean;
+  /** Those the chat's run can't be told (`Task.waitingApart`). */
+  apart: readonly string[];
+};
+
+export function holdsOf(
+  state: Pick<
+    ClawtrateState,
+    "bots" | "accounts" | "workMachines" | "connection" | "tasksByBot" | "runsHeld"
+  >,
+  taskKey: string,
+): Holds {
+  const bot = botOfChat(state, taskKey);
+  const task = bot && state.tasksByBot[bot.id]?.find((each) => each.key === taskKey);
+  return {
+    asks: (meant) => askedWhere(meant, bot, state.accounts, state.workMachines, state.connection),
+    paused: bot && task?.teamHeld ? pausedOnTeam(bot.name) : null,
+    runsHeld: state.runsHeld === true,
+    apart: task?.waitingApart ?? [],
+  };
+}
 
 /** Back to the composer it came from, by the engine client, whatever became of the connection. */
 const TAKE_BACK: OutgoingAction = { label: "Take back", command: "cancelQueued" };
@@ -152,8 +196,9 @@ export function outgoingRow(
   machines?: readonly WorkMachine[],
   /** It has gone `STILL_SENDING_MS` with nothing said of it (`goesUnsaid`). */
   still = false,
+  holds?: Holds,
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere, sendNow, on, machines, still);
+  const row = drawnRow(message, connected, answersHere, sendNow, on, machines, still, holds);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -181,6 +226,7 @@ function drawnRow(
   on: string | undefined,
   machines: readonly WorkMachine[] | undefined,
   still: boolean,
+  holds: Holds | undefined,
 ): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
@@ -254,17 +300,29 @@ function drawnRow(
       // A file can't join this phone's draft, and a reply needs the message it answers.
       const canEdit = on !== undefined && message.attachments.length === 0 && !message.replyToId;
       const wait = waitingComputer(machines, message.waitsFor, canEdit);
+      const asks =
+        message.meantFor && !message.onItsWay ? holds?.asks(message.meantFor) : undefined;
+      const paused = holds?.paused ?? null;
+      const tells =
+        sendNow &&
+        !wait &&
+        !asks &&
+        paused === null &&
+        message.via === undefined &&
+        !message.apart &&
+        !holds?.apart.includes(message.id);
       return {
         ...row,
-        caption: wait?.label ?? W.queued,
+        caption: asks?.line ?? paused ?? wait?.label ?? queuedWords(holds?.runsHeld === true),
         // With a team, someone else's waiting message isn't this person's to change.
         actions: message.cantChange
           ? []
           : [
-              ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
-              ...(sendNow && !wait?.removed
-                ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
+              ...(asks?.send
+                ? [{ label: "Send", command: "sendQueuedWith", to: asks.send } as const]
                 : []),
+              ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
+              ...(tells ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const] : []),
               { label: "Cancel", command: "cancelQueued" },
             ],
       };
@@ -322,11 +380,13 @@ export function spokenState(
   answersHere = false,
   on?: string,
   machines?: readonly WorkMachine[],
+  holds?: Holds,
 ): string | null {
   // Cancelled: it was never sent, and nothing more is said of it.
   if (message?.status === "cancelled") return null;
   if (message)
-    return outgoingRow(message, connected, true, answersHere, false, on, machines).status;
+    return outgoingRow(message, connected, true, answersHere, false, on, machines, false, holds)
+      .status;
   const W = outboxWords(on);
   const onItsWay =
     said === W.sending || said === W.reconnect || said === W.again || said === W.checking;
@@ -414,6 +474,7 @@ export function withOutgoing(
   machines?: readonly WorkMachine[],
   /** The messages on their way that have gone `STILL_SENDING_MS` with nothing said of them. */
   still: ReadonlySet<string> = new Set(),
+  holds?: Holds,
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -514,7 +575,7 @@ export function withOutgoing(
     ),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
-      outgoingRow(message, connected, writes, answersHere, sendNow, on, machines),
+      outgoingRow(message, connected, writes, answersHere, sendNow, on, machines, false, holds),
     ),
   ];
 }

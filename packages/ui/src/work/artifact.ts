@@ -242,8 +242,9 @@ export function delimiterOf(
   const kind = kindOf(name, mimeType);
   const table = kind === "csv" || kind === "tsv" ? kind : kindOfName(name);
   if (table === "tsv") return "\t";
+  const named = EXCEL_SEPARATOR.exec(preview?.text ?? "")?.[1];
+  if (named) return named as "," | ";" | "\t";
   if (!preview?.text.includes(";")) return ",";
-  if (EXCEL_SEPARATOR.test(preview.text)) return ";";
 
   // The preview normalises line ends. A cut can leave its last record incomplete.
   const text = preview.cut || preview.text.endsWith("\n") ? preview.text : preview.text + "\n";

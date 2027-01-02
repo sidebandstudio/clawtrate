@@ -88,6 +88,7 @@
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
   text-align: left;
   vertical-align: top;
+  white-space: pre-wrap;
 }
 
 .pptx-notes {
@@ -102,6 +103,7 @@
 
 .pptx-notes p {
   margin: 6px 0 0;
+  white-space: pre-wrap;
 }
 
 /* The slides' own scroll, in the PDF viewer's box (.pdf-viewer): it fills the pane's height, and

@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import { LIST_WORDS, listNote, TASK_WORDS } from "../presentation/summary.ts";
 import { tasksToCome } from "../presentation/access.ts";
+import { faceFor } from "../../../../packages/ui/src/run-state.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import {
   memo,
@@ -230,7 +231,7 @@ function Row({
           native
           animate={animate}
           primary={row.primary}
-          state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
+          state={faceFor(row.state)}
         />
         {stack ? (
           <View style={{ flex: 1, gap: 4 }}>
@@ -330,7 +331,7 @@ function Tile({
             native
             animate={animate}
             primary={row.primary}
-            state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
+            state={faceFor(row.state)}
           />
           {row.state && (
             <View

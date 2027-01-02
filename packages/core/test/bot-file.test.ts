@@ -94,7 +94,7 @@ describe("F-265 the order a file is read in", () => {
     expect(reason({ ...good(), format: "other.bot" })).toBe("It isn't a Clawtrate bot file.");
     expect(reason([1, 2])).toBe("It isn't a Clawtrate bot file.");
     expect(reason({ ...good(), formatVersion: 0 })).toBe(
-      "Its format version is 0, and this version of Clawtrate reads versions 1 and 2.",
+      "Its format version is 0, and this version of Clawtrate reads versions 1, 2 and 3.",
     );
   });
 
@@ -468,7 +468,7 @@ describe("#3870 the files an owner gave the bot, untrusted", () => {
   });
 
   it("#3870: a file of a later format than this version reads says to update Clawtrate", () => {
-    expect(reason({ ...withFiles([TRIP], 3), later: true })).toBe(
+    expect(reason({ ...withFiles([TRIP], 4), later: true })).toBe(
       "This file needs a newer Clawtrate. Update Clawtrate, then try again.",
     );
   });
@@ -491,7 +491,20 @@ describe("#3870 the files an owner gave the bot, untrusted", () => {
     expect("references" in none.bot).toBe(false);
   });
 
-  it("#3870: only a file of format version 2 holds them", () => {
+  it("#9021: a file under a name in any language makes the file version 3, which older versions say needs a newer one", () => {
+    const resume = { name: "履歴書.txt", text: "Ten years at sea.\n" };
+    const both = { ...file, references: [TRIP, resume] };
+    expect(written(both)).toMatchObject({ formatVersion: 3, bot: { references: [TRIP, resume] } });
+    expect(readBotFile(writeBotFile(both))).toEqual({ ok: true, file: both });
+    expect(reason(withFiles([resume], 2))).toBe(
+      "It has a file named “履歴書.txt”, a name Clawtrate can't use.",
+    );
+    expect(reason(withFiles([resume, { ...resume, name: "履歴\u202e書.txt" }], 3))).toContain(
+      "a name Clawtrate can't use.",
+    );
+  });
+
+  it("#3870: a file with plain names keeps version 2", () => {
     expect(reason(withFiles([TRIP], 1))).toBe(
       "It has a field Clawtrate doesn't read: “references”.",
     );

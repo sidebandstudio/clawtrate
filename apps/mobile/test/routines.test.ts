@@ -2048,3 +2048,25 @@ it("#8191: the skip question survives a bot list reload and checks the refreshed
   expect(Alert.alert).toHaveBeenCalledOnce();
   expect(writes()).toHaveLength(1);
 });
+
+it("#9379: a run that waits for you in a helper's chat opens that chat", async () => {
+  onEngine = true;
+  const state = fixture();
+  const helper = { id: "fern", name: "Fern" } as Bot;
+  const asks = { botId: helper.id, key: "agent:fern:question" };
+  state.bots = [bot, helper];
+  state.tasksByBot = { [bot.id]: [task], fern: [asks] } as unknown as ClawtrateState["tasksByBot"];
+  const waiting = {
+    ...run(NOW),
+    sessionKey: KEY,
+    turn: "running" as const,
+    turnId: "lead-run",
+    waiting: true,
+    waitingSessionKey: asks.key,
+  };
+  send.mockResolvedValue({ runs: [waiting], nextOffset: null });
+  await render(state, active.id);
+  expect(spoken(routineRows()[0]!)).toContain("Waiting for you");
+  await press(routineRows()[0]!);
+  expect(onTask.mock.calls[0]![0]).toMatchObject({ key: asks.key });
+});

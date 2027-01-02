@@ -33,9 +33,10 @@ import {
   type EngineChat,
   type ScriptStep,
 } from "./fixtures/engine-chat.ts";
+import { addQuote, quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { until } from "./fixtures/waits.ts";
 
-type Sheet = { options: { options: string[] }; choose: (index: number) => void };
+type Sheet = { options: { options: string[]; message?: string }; choose: (index: number) => void };
 const native = vi.hoisted(() => ({
   sheets: [] as Sheet[],
   state: "active",
@@ -628,4 +629,63 @@ describe("your message on its way to the engine", () => {
       expect(runtime.drafts.taskKeys(draft())).toEqual([]);
     },
   );
+});
+
+const SAID = "Clean the north gutter first.";
+
+/** A chat with one reply, a passage of it quoted in the box as Quote puts it there. */
+async function quotedChat(busy: boolean) {
+  const pace = paced();
+  const d = await drawn([[{ type: "say", pieces: [SAID] }], busy ? [PAUSE] : [], [], []], {
+    agent: { clock: pace.clock, capabilities: { canSteer: false } },
+  });
+  const { chat, renderer, send } = d;
+  await send("Which gutter?");
+  await settle(() => all(renderer, "turn-bot").length === 1 && chat.task().status !== "running");
+  if (busy) {
+    await send("Start then");
+    await settle(() => chat.task().status === "running");
+  }
+  const reply = chat.me.client.record(chat.key)!.messages.find((m) => m.role === "bot")!;
+  const place = { gatewayId: chat.me.client.state.connection.gatewayId, taskKey: chat.key };
+  await act(
+    async () =>
+      void addQuote(place, {
+        title: "Ada",
+        where: null,
+        text: "north gutter",
+        cut: false,
+        reply: { messageId: reply.id, at: SAID.indexOf("north gutter"), comment: "" },
+      }),
+  );
+  expect(all(renderer, "composer-quote")).toHaveLength(1);
+  return { ...d, pace, place };
+}
+
+describe("a quote in the box", () => {
+  it("#9368: Edit on a waiting message with a quote gives back its words and its quote", async () => {
+    const { chat, renderer, send, place, pace } = await quotedChat(true);
+    await send("What does this mean?");
+    await settle(() => all(renderer, "outgoing-takeBackMessage").length === 1);
+    expect(chat.sent("message.send").at(-1)).toMatchObject({ quotes: [{ text: "north gutter" }] });
+    expect(quotesAt(place)).toHaveLength(0);
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    await settle(() => one(renderer, "composer-field").props.value !== "");
+    expect(all(renderer, "outgoing-note")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.value).toBe("What does this mean?");
+    expect(quotesAt(place).map(({ text }) => text)).toEqual(["north gutter"]);
+    await settle(() => all(renderer, "outgoing-takeBackMessage").length === 0);
+    await act(() => pace.next());
+  });
+
+  it("#9368: with a quote, Send's menu leaves out Start as new task and says why", async () => {
+    const { renderer } = await quotedChat(false);
+    await act(async () =>
+      one(renderer, "composer-field").props.onChangeText("What does this mean?"),
+    );
+    await act(async () => one(renderer, "send").props.onLongPress({ nativeEvent: {} }));
+    const { options } = native.sheets.at(-1)!;
+    expect(options.options).not.toContain(SEND_MENU_WORDS.newTask);
+    expect(options.message).toBe(SEND_MENU_WORDS.noQuotes);
+  });
 });

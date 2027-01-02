@@ -305,6 +305,39 @@ describe("finding Hermes homes", () => {
 });
 
 describe("a one-off job that already ran", () => {
+  it("#9428: a job set to run a number of times stays there, and one with skills names them", () => {
+    const dir = tempDir("hermes-limits-");
+    const job = (name: string, more: object) => ({
+      ...{ id: name, name, prompt: "Ask how the knee is.", ...more },
+      schedule: { kind: "interval", minutes: 60 },
+    });
+    write(
+      join(dir, "cron/jobs.json"),
+      JSON.stringify({
+        jobs: [
+          job("five", { repeat: { times: 5, completed: 3 } }),
+          job("ever", { repeat: { times: null, completed: 4 }, skills: [] }),
+          job("coffee", { skills: ["brew"], skill: "brew" }),
+          job("both", { skills: ["brew", "milk"] }),
+          job("older", { skill: "brew" }),
+          {
+            ...job("once", { repeat: { times: 1, completed: 0 } }),
+            schedule: { kind: "once", run_at: "2099-01-01T09:00:00+00:00" },
+          },
+        ],
+      }),
+    );
+    const home = readHermesHome(dir);
+    expect(home.schedules.map(({ name, message }) => [name, message])).toEqual([
+      ["ever", "Ask how the knee is."],
+      ["coffee", "Use the brew skill.\n\nAsk how the knee is."],
+      ["both", "Use the brew, milk skills.\n\nAsk how the knee is."],
+      ["older", "Use the brew skill.\n\nAsk how the knee is."],
+      ["once", "Ask how the knee is."],
+    ]);
+    expect(why(home, "jobs.json (five)")).toEqual(["set to run a number of times"]);
+  });
+
   it("comes back finished and off, so it never runs again", async () => {
     const dir = tempDir("hermes-jobs-");
     const once = (run_at: string) => ({ kind: "once", run_at });

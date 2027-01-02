@@ -7,6 +7,7 @@
 // nothing to give or remove. Nothing here grants anything: what the bot may do is its
 // Permissions, which the engine enforces.
 import {
+  MAX_BOT_FILE_GIVEN_NAME,
   MAX_REFERENCE_BYTES,
   REFERENCE_NEEDS_CHECK,
   utf8Strict,
@@ -346,7 +347,7 @@ export function KnowledgePage({
 
   const [replacement, setReplacement] = useState<ReturnType<typeof fileReplacement> | null>(null);
   const replace = (picked: PickedText | null) => {
-    const next = fileReplacement(draft, picked);
+    const next = fileReplacement(draft, picked, connection.givenNames === true);
     if (next.question) setReplacement(next);
     else changeDraft((was) => (was === next.from ? next.to : was));
   };
@@ -382,7 +383,8 @@ export function KnowledgePage({
     if (problem) return setError(problem);
     const answered = beginGive();
     try {
-      await bridge.invoke(giveReference(draft, botId, usesProfile, await stamp()));
+      const anyLanguage = connection.givenNames === true;
+      await bridge.invoke(giveReference(draft, botId, usesProfile, await stamp(), anyLanguage));
       const said = givenLine(use, name, scope === "personal");
       setDone({ use, text: said });
       announce(said);
@@ -728,7 +730,7 @@ export function KnowledgePage({
                   className="input"
                   type="text"
                   value={fileName}
-                  maxLength={NAME_MAX}
+                  maxLength={MAX_BOT_FILE_GIVEN_NAME}
                   disabled={busy}
                   onChange={(event) => {
                     edited();

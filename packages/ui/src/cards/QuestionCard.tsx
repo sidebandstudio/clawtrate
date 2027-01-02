@@ -8,7 +8,6 @@ import {
   isActive,
   isTerminal,
   questionKind,
-  trimTyped,
   type QuestionCard as Question,
   type QuestionItem,
 } from "@clawtrate/core";
@@ -16,7 +15,14 @@ import { severalSentences } from "@clawtrate/engine/question-words";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { DecideButton } from "./DecideButton.tsx";
-import { keptAnswers, recordOf } from "./kept-answers.ts";
+import {
+  answerKeys,
+  discardAnswer,
+  keptDrafts,
+  leftAnswer,
+  presses,
+  type LeftAnswer,
+} from "./unsent-answers.ts";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
 import {
   ArrowUpIcon,
@@ -35,7 +41,6 @@ import {
   chooseOption,
   dismissName,
   draftOf,
-  hasAnswer,
   itemCount,
   itemTitle,
   optionsLine,
@@ -51,7 +56,6 @@ import {
   titleWords,
   typedDraft,
   unanswerableTitle,
-  type Draft,
   type Drafts,
 } from "./question-draft.ts";
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
@@ -119,65 +123,75 @@ export function dismissPress(card: Pick<Question, "id" | "questions">, key: stri
   };
 }
 
-const isDraft = (value: unknown): value is Draft => {
-  const { picked, own } = (value ?? {}) as Partial<Draft>;
-  return typeof own === "string" && Array.isArray(picked) && picked.every(Number.isInteger);
-};
-const keptDrafts = keptAnswers<Drafts>(
-  "question",
-  (drafts) => Object.values(drafts).some(hasAnswer),
-  (value) => recordOf(value, isDraft),
-);
 const draftKeyOf = ({ connection, taskKey }: ReturnType<typeof useCardEnv>, id: string) =>
   `${draftScopeOf(connection) ?? ""}|${taskKey}|${id}`;
 
-// The record can arrive before the reply to a press here. A refused press leaves the
-// draft in place, even when another device answered while the press was on its way.
-const presses = new Map<string, Promise<string | null>>();
 const STOPPED = "This run was stopped.";
 
 /** The engine keeps a closed question in the record, even when withOpenQuestions
  * leaves it out of the chat. Only this device's unsent words still need a place. */
 export function UnsentAnswers() {
   const env = useCardEnv();
-  if (!env.connection.engine || env.othersChat || !draftScopeOf(env.connection)) return null;
-  return env.transcripts[env.taskKey]?.questions.map((card) => {
-    if (card.status === "pending" || (card.raw as { kind?: string } | null)?.kind !== "question")
+  const { connection, openRequests, taskKey, transcript } = env;
+  const scope = draftScopeOf(connection);
+  const home =
+    connection.engine && !env.othersChat && !connection.onlyReads && scope
+      ? `${scope}|${taskKey}|`
+      : null;
+  const questions = env.transcripts[taskKey]?.questions ?? [];
+  const [typed, setTyped] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    if (home === null) return;
+    const read = (event?: StorageEvent) => {
+      if (event?.key && !event.key.startsWith(`clawtrate.draft.kept/${home}`)) return;
+      setTyped(answerKeys(home));
+    };
+    read();
+    window.addEventListener("storage", read);
+    return () => window.removeEventListener("storage", read);
+  }, [home, openRequests, questions.length]);
+  if (home === null) return null;
+  const cards = new Map(questions.map((card) => [home + card.id, card]));
+  // One on a page of the chat that isn't loaded has closed once the list of chats names it no more.
+  const away =
+    openRequests && transcript.status === "ready"
+      ? typed.filter(
+          (key) =>
+            key.startsWith(home) &&
+            !cards.has(key) &&
+            !openRequests.includes(key.slice(home.length)),
+        )
+      : [];
+  return [...away, ...cards.keys()].map((key) => {
+    const card = cards.get(key);
+    if (
+      card &&
+      (card.status === "pending" || (card.raw as { kind?: string } | null)?.kind !== "question")
+    )
       return null;
-    const draftKey = draftKeyOf(env, card.id);
-    return <UnsentAnswer key={draftKey} draftKey={draftKey} card={card} />;
+    return <UnsentAnswer key={key} draftKey={key} card={card} typed={typed} />;
   });
 }
 
-function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) {
+function UnsentAnswer({
+  draftKey,
+  card,
+  typed,
+}: {
+  draftKey: string;
+  card: Question | undefined;
+  /** New as another window changes what is typed here: its Discard or its send holds here too. */
+  typed: readonly string[];
+}) {
   const env = useCardEnv();
-  const title = useId();
   const announce = useAnnounce();
-  const { copied, copy } = useCopied();
-  const [words, setWords] = useState("");
-  const hidden =
-    keptDrafts.isSecret(draftKey) ||
-    card.delivery !== undefined ||
-    card.questions.some((item) => item.secret);
+  const [answer, setAnswer] = useState<LeftAnswer | null>(null);
   useLayoutEffect(() => {
-    if (hidden) {
-      keptDrafts.delete(draftKey);
-      return;
-    }
     let here = true;
     const read = () => {
       if (!here) return;
-      const drafts = keptDrafts.get(draftKey);
-      if (!drafts) return setWords("");
-      // A reply can be lost after the engine recorded the typed text. An option's
-      // label alone never proves that the words in this field went.
-      const given = (card.raw as { answer?: { text?: string } | null } | null)?.answer?.text;
-      const own = card.questions
-        .map(({ id }) => draftOf(drafts, id).own)
-        .filter((text) => text.trim() !== "" && trimTyped(text) !== given)
-        .join("\n\n");
-      setWords(own);
-      if (!own) keptDrafts.delete(draftKey);
+      if (card && keptDrafts.isSecret(draftKey)) keptDrafts.delete(draftKey);
+      setAnswer(leftAnswer(draftKey, card));
     };
     const press = presses.get(draftKey);
     if (press) void press.then(read);
@@ -185,23 +199,53 @@ function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) 
     return () => {
       here = false;
     };
-  }, [card, draftKey, hidden]);
-
-  if (hidden || !words) return null;
+  }, [card, draftKey, typed]);
+  if (!answer) return null;
   const line =
-    card.status === "answered"
+    card?.status === "answered"
       ? "This question was answered."
-      : env.runOf(card.runId)?.state === "stopped"
+      : card && env.runOf(card.runId)?.state === "stopped"
         ? STOPPED
         : SECRET_WORDS.closed.title;
   return (
-    <section className="card request" aria-labelledby={title}>
-      <h2 id={title} className="request-title">
-        Your unsent answer
+    <AnswerCopy
+      answer={answer}
+      // Only the record can tell that they never went.
+      title={card ? "Your unsent answer" : "Your answer"}
+      line={line}
+      announce={announce}
+      onDiscard={() => setAnswer(leftAnswer(draftKey, card))}
+    />
+  );
+}
+
+export function AnswerCopy({
+  answer,
+  title = "Your unsent answer",
+  line,
+  announce,
+  onDiscard,
+}: {
+  answer: LeftAnswer;
+  title?: string;
+  /** What became of the question, in its own chat. */
+  line?: string;
+  announce: (message: string) => void;
+  onDiscard: () => void;
+}) {
+  const titleId = useId();
+  const { copied, copy } = useCopied();
+  const { words } = answer;
+  return (
+    <section className="card request" aria-labelledby={titleId}>
+      <h2 id={titleId} className="request-title">
+        {title}
       </h2>
-      <p className="request-foot" role="status">
-        {line}
-      </p>
+      {line && (
+        <p className="request-foot" role="status">
+          {line}
+        </p>
+      )}
       <p className="unsent-answer" tabIndex={0}>
         {words}
       </p>
@@ -222,9 +266,12 @@ function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) 
           type="button"
           className="button"
           onClick={(event) => {
-            event.currentTarget.closest<HTMLElement>(".transcript")?.focus({ preventScroll: true });
-            keptDrafts.delete(draftKey);
-            setWords("");
+            if (line)
+              event.currentTarget
+                .closest<HTMLElement>(".transcript")
+                ?.focus({ preventScroll: true });
+            discardAnswer(answer);
+            onDiscard();
           }}
         >
           {GONE_WORDS.discard}

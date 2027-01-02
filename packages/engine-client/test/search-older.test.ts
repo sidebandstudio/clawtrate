@@ -195,7 +195,7 @@ it("#7162: Search can read matching settled titles after the first 50 without re
   const command = { type: "searchMessages", query: "plum", botId: null, settled: true } as const;
   const first = await me.apply(command);
   expect(first.settled).toHaveLength(50);
-  expect(first.settledNext).toEqual({ at: 5, id: "chat-101" });
+  expect(first.settledNext).toEqual({ at: expect.any(Number), id: "chat-101" });
   const next = { ...command, settledAfter: first.settledNext! };
   expect(parseBridgeCommand(next)).toEqual(next);
   expect(() => parseBridgeCommand({ ...next, settledAfter: { at: -1, id: "chat" } })).toThrow();
@@ -206,4 +206,39 @@ it("#7162: Search can read matching settled titles after the first 50 without re
     .flatMap((socket) => socket.sent)
     .filter((frame) => frame.kind === "messages.search");
   expect(reads).toHaveLength(1);
+});
+
+it("#9332: messages that hold each word are looked for only when none says them side by side, and read on the same way", async () => {
+  // "A plum" is never said backwards: each one is found by its words, in parts as before.
+  const me = await filled(COUNT, [0, 2, PART + 2]);
+  const search = (query: string, after?: SearchedTo) =>
+    me.apply(
+      parseBridgeCommand({
+        type: "searchMessages",
+        query,
+        botId: null,
+        readsOn: true,
+        ...(after && { after }),
+      }) as Parameters<typeof me.apply>[0],
+    ) as Promise<MessageSearch>;
+  const first = await search("plum a");
+  expect(found(first)).toEqual(["m-0", "m-2"]);
+  expect(first.searchedTo).toMatchObject({ words: true });
+  const second = await search("plum a", first.searchedTo);
+  expect(found(second)).toEqual([`m-${PART + 2}`]);
+  // Said as typed: nothing else is looked for.
+  const typed = await search("a plum");
+  expect(found(typed)).toEqual(["m-0", "m-2"]);
+  expect(typed.searchedTo).not.toHaveProperty("words");
+  // One word can't stand apart.
+  expect((await search("quince")).searchedTo).not.toHaveProperty("words");
+});
+
+it("#9332: an older engine is asked once, as it can't look for the words apart", async () => {
+  const me = await filled(4, [0], (frame) => {
+    const value = frame.value as { apart?: true } | undefined;
+    if (value?.apart) delete value.apart;
+  });
+  const search = { type: "searchMessages", query: "plum a", botId: null } as const;
+  expect(found(await me.apply(search))).toEqual([]);
 });

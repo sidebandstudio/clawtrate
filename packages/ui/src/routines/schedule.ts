@@ -37,6 +37,19 @@ export function viewerZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+/** Whether `tz` is the viewer's zone, also by its other name: Asia/Kolkata is Asia/Calcutta. */
+export function viewersZone(tz: string): boolean {
+  const viewer = viewerZone();
+  if (tz === viewer) return true;
+  try {
+    const listed = (timeZone: string) =>
+      new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+    return listed(tz) === listed(viewer);
+  } catch {
+    return false;
+  }
+}
+
 /** The zone a routine's own times are in, where it isn't the viewer's: "London time". */
 export function otherZone({ schedule }: Routine): string | null {
   const tz = schedule.kind === "cron" ? schedule.tz : null;
@@ -45,7 +58,7 @@ export function otherZone({ schedule }: Routine): string | null {
 
 /** "London time" for a zone that isn't the viewer's, after a time said in it. */
 export const awayZone = (tz: string): string | null =>
-  tz === viewerZone() ? null : `${zoneCity(tz)} time`;
+  viewersZone(tz) ? null : `${zoneCity(tz)} time`;
 
 type Parts = {
   year: number;

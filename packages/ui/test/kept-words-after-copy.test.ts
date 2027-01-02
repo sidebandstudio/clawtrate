@@ -269,6 +269,45 @@ it("#6853: no part of the app reads what was typed as it loads, before the copy 
   expect(store.read.filter((name) => name === "every name" || isCopiedDraft(name))).toEqual([]);
 });
 
+it("#7926: two messages are there again after the app ended as they joined, also from the second copy", async () => {
+  const [from, to] = ["engine:e1|agent:wren:main", "engine:e1|t1"];
+  const both = (app: App) => [app.keptDraft(from), app.keptDraft(to)];
+  for (const isLost of [false, true]) {
+    const dir = tempDir("kept-words-");
+    const first = await launch(dir);
+    first.writeEntry(from, "Water the beds", false, "", null);
+    first.writeEntry(to, "Pick the beans", false, "", null);
+    expect(first.beginJoin(from, to)).toBe(true);
+    first.store.removeItem(`clawtrate.draft-entry.${from}`);
+    await first.quit();
+    // The storage may be lost then too: the copy has the same, and is right again after this start.
+    const next = await launch(dir, isLost ? undefined : first.store);
+    expect(both(next)).toEqual(["Water the beds", "Pick the beans"]);
+    await next.quit();
+    const last = await launch(dir);
+    expect(both(last)).toEqual(["Water the beds", "Pick the beans"]);
+    expect([...last.store.items.keys()].join()).not.toContain("joining");
+    await last.quit();
+  }
+});
+
+it("#7926: a join that an old storage never finished changes nothing that the second copy brings back", async () => {
+  const dir = tempDir("kept-words-");
+  const [from, to] = ["engine:e1|agent:wren:main", "engine:e1|t1"];
+  const first = await launch(dir);
+  first.writeEntry(to, "Pick the beans", false, "", null);
+  await first.quit();
+  const was = [[`clawtrate.draft-entry.${to}`, "null\nDig the path"]];
+  const old = storageOf([
+    ["clawtrate.draft-copy-id", "old"],
+    [`clawtrate.draft-joining.${to}`, JSON.stringify({ from, was })],
+  ]);
+  const next = await launch(dir, old);
+  expect(next.keptDraft(to)).toBe("Pick the beans");
+  expect([...old.items.keys()].join()).not.toContain("joining");
+  await next.quit();
+});
+
 const gym = (gatewayId: string | null, present = true) =>
   ({
     connection: { gatewayId, status: gatewayId ? "connected" : "reconnecting", target: 1 },

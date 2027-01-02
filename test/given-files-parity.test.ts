@@ -1,6 +1,5 @@
 // A Clawtrate file's files for a bot (#3870) are read by the rules the engine gives a bot a file by.
-// Core doesn't depend on the engine, so it keeps its own copy of them: both take and refuse the
-// same names and texts, and their bounds are equal.
+// Both take and refuse the same names and texts, and their bounds are equal.
 import { describe, expect, it } from "vitest";
 import {
   MAX_BOT_FILE_GIVEN,
@@ -19,7 +18,7 @@ const reads = (name: string, text: string) =>
     utf8Bytes(
       JSON.stringify({
         format: "clawtrate.bot",
-        formatVersion: 2,
+        formatVersion: 3,
         bot: { name: "Wren", references: [{ name, text }] },
       }),
     ),
@@ -58,6 +57,25 @@ describe("#3870: a Clawtrate file's files are held to the engine's rules", () =>
       "a b",
       "a\n",
       "é.txt",
+      "e\u0301.txt",
+      "履歴書.txt",
+      "Отчёт за май.csv",
+      "a  b",
+      "a\u00a0b",
+      "a\u3000b",
+      " a",
+      "a ",
+      "a\u200bb",
+      "a\u00adb",
+      "a\u202eb",
+      "a\u2028b",
+      "a\u2800b",
+      "a\ufffdb",
+      "a\ud800b",
+      "a\u0085b",
+      ...Array.from('<>:"|?*~“”', (sign) => `a${sign}1`),
+      "👩‍🚀.txt",
+      "🌱.txt",
       "con",
       "CON.txt",
       "con.a.b",
@@ -69,11 +87,15 @@ describe("#3870: a Clawtrate file's files are held to the engine's rules", () =>
       "aux",
       "prn.md",
       "nul",
+      "com¹.txt",
+      "NUL .txt",
       "a.tmp",
       "a.tmp.txt",
       "a.TMP",
       "a".repeat(200),
       "a".repeat(201),
+      "履".repeat(66),
+      "履".repeat(67),
     ];
     for (const name of names) expect(reads(name, ""), JSON.stringify(name)).toBe(gives(name, ""));
   });

@@ -10,6 +10,7 @@ import {
   leaveUndoKeyToMenu,
   runUndoOnOffer,
   SendAskOffered,
+  undoJoins,
 } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -64,7 +65,7 @@ async function boot() {
     // Asked for together. Only what follows reads a draft or a theme, once both are here.
     const [bridge] = await Promise.all([
       api ? createDesktopBridge(api, window) : createWebBridge(),
-      copy?.start(),
+      copy ? copy.start() : undoJoins(),
     ]);
     // Before the page hears of the chats, and so before it reads a draft of one.
     followCopied(bridge);
@@ -76,7 +77,14 @@ async function boot() {
       : import.meta.env.MODE === "engine-test"
         ? (window as Window & { clawtrateTestBadge?: (count: number) => void }).clawtrateTestBadge
         : undefined;
-    const page = <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />;
+    const page = (
+      <App
+        onRestartWarning={api?.onRestartWarning}
+        info={bridge.info}
+        onUnreadCount={onUnreadCount}
+        windowMenu={windowMenu}
+      />
+    );
     const app =
       bridge.info.draftReturn && api?.draftPlace ? (
         <DraftReturn.Provider value={draftReturn(api.draftPlace)}>{page}</DraftReturn.Provider>

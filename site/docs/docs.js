@@ -300,7 +300,12 @@
         let part = null;
         [...section.children].slice(1).forEach((child) => {
           if (child.tagName === "H4") {
-            part = { id: child.id, name: words(child), where: `${name} · ${title}`, text: "" };
+            part = {
+              id: child.id || section.id,
+              name: words(child),
+              where: `${name} · ${title}`,
+              text: "",
+            };
             entries.push(part);
           } else if (part) part.text += " " + words(child);
           else text += " " + words(child);

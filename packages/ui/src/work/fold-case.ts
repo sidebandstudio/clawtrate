@@ -1,4 +1,5 @@
 import { typedMarks } from "@clawtrate/core";
+import { fold } from "@clawtrate/engine/fold";
 
 /**
  * `written` with letter case ignored and its quotes and dashes as typed, each character folded only
@@ -17,3 +18,14 @@ export function foldCase(written: string): string {
   }
   return out.replaceAll("ς", "σ");
 }
+
+/**
+ * `foldCase` without accents too, as Search compares words, where that keeps a letter's length.
+ * shortcut: a letter and its accent written as two characters keep the accent; give back a map of
+ * offsets, as `folded` in search/match.ts has, if chats turn out to hold them.
+ */
+export const foldAccents = (written: string): string =>
+  foldCase(written).replace(/[\u00c0-\u1fff]/g, (letter) => {
+    const folded = fold(letter);
+    return folded.length === 1 ? folded : letter;
+  });

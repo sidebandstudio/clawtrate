@@ -1,7 +1,7 @@
-// The search palette on the engine (#2523): the engine can't search routines yet, so a search there
-// asks nothing of routines and draws, counts and says nothing of them. Its placeholder leaves them
-// out, and offline it names the machine. A routine's messages in a task are still messages. On a
-// gateway, routines are searched as before.
+// The search palette on the engine (#2523): a search there asks nothing of routines, whose list is
+// held here and matched by name (#9333; search-message-sender.test.ts draws them). Offline it names
+// the machine. A routine's messages in a task are still messages. On a gateway, routines are searched
+// as before.
 import {
   initialState,
   type ClawtrateBridge,
@@ -129,7 +129,7 @@ function drawPalette(engine: boolean): string {
   );
 }
 
-describe("F-033: search on the engine leaves routines out", () => {
+describe("F-033: search on the engine asks for no routines", () => {
   it("makes no routine request: the engine is told by its connection, not by a refusal", () => {
     expect(asksRoutines(connection(true, "connected"))).toBe(false);
     expect(asksRoutines(connection(true, "disconnected"))).toBe(false);
@@ -146,12 +146,9 @@ describe("F-033: search on the engine leaves routines out", () => {
     ]);
   });
 
-  it("leaves routines out of the placeholder", () => {
-    expect(SEARCH_WORDS.placeholderOnEngine).toBe(
-      "Search bots, tasks, messages, files, links and settings",
-    );
+  it("#9333: offers routines in the placeholder", () => {
     expect(drawPalette(true)).toContain(
-      'placeholder="Search bots, tasks, messages, files, links and settings"',
+      'placeholder="Search bots, tasks, messages, files, links, routines and settings"',
     );
   });
 

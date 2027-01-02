@@ -301,6 +301,26 @@ const hostReading = (page: Page) => () =>
 const feedRequests = (server: { requests: string[] }) =>
   server.requests.filter((path) => path !== "/whats-new.json");
 
+if (process.platform === "darwin")
+  test("#8174: the Mac menu offers a download after the app window goes blank", async ({
+    desktopApp,
+  }) => {
+    const { profile, relaunch, server } = desktopApp;
+    writeFileSync(join(profile, "test-update-menu"), "");
+    const page = await relaunch("0.1.0");
+    await page.evaluate(() => {
+      document.body.replaceChildren();
+      document.title = "Check from blank window";
+    });
+    const dialog = join(profile, "update-dialog");
+    await expect.poll(() => existsSync(dialog)).toBe(true);
+    expect(JSON.parse(readFileSync(dialog, "utf8"))).toMatchObject({
+      message: "Clawtrate 1.1.0 is available.",
+      buttons: ["Download", "Later"],
+    });
+    expect(feedRequests(server)).toEqual(["/stable"]);
+  });
+
 test("F-231 F-554: what the offered build adds reaches the pane through the preload, after the feed answered", async ({
   desktopApp,
 }) => {
@@ -878,33 +898,47 @@ async function openNewBot(page: Page, name = "Juniper") {
     .click();
 }
 
-test.describe("the app's own checks", () => {
-  test.use({ installer: "mac", quietChecks: true });
-  test("F-231: an update found at launch shows itself at the top left, and downloads on a press", async ({
+/** The button and panel of an update at the top left. On a Mac one press updates it (#9097). */
+const OFFER =
+  process.platform === "darwin"
+    ? { button: "Update available", panel: "An update is ready", press: "Update" }
+    : {
+        button: "Update available: Clawtrate 1.1.0",
+        panel: "Clawtrate 1.1.0",
+        press: "Download",
+      };
+
+const namesWhoItWaitsFor = () =>
+  test("#9097: the panel names the bot the restart waits for, and only while it works", async ({
     desktopApp,
   }) => {
-    const { page, server, filePath, rendererRequests } = desktopApp;
-    desktopApp.resume();
-    // Nobody pressed anything: the check at launch read the feed and nothing else.
-    await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
-    await openShell(page);
-    const button = page.getByTestId("titlebar").getByRole("button", {
-      name: "Update available: Clawtrate 1.1.0",
-    });
-    await expect(button).toBeVisible();
-    expect(feedRequests(server)).toEqual(["/stable"]);
-    await button.click();
-    const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
-    await panel.getByRole("button", { name: "Download", exact: true }).click();
-    await expect(
-      page
-        .getByTestId("titlebar")
-        .getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
-    ).toBeVisible(longWait(checkWait));
-    expect(feedRequests(server)).toEqual(["/stable", filePath]);
-    expect(rendererRequests).toEqual([]);
+    const { page, profile } = desktopApp;
+    await openNewBot(page);
+    const titlebar = page.getByTestId("titlebar");
+    const offer = titlebar.getByRole("button", { name: OFFER.button, exact: true });
+    const panel = titlebar.getByRole("dialog", { name: OFFER.panel });
+    const free = "Clawtrate restarts, then opens this chat again with your draft.";
+    const waits = "Clawtrate restarts once Juniper finishes.";
+    await offer.click();
+    await expect(panel).toContainText(free);
+    await page.keyboard.press("Escape");
+    await page.getByTestId("composer-input").fill("Please wait");
+    await page.keyboard.press("Enter");
+    const stop = page.getByRole("button", { name: "Stop Juniper" });
+    await expect(stop).toBeVisible();
+    await offer.click();
+    await expect(panel).toContainText(waits);
+    await expect(panel).not.toContainText(free);
+    await page.keyboard.press("Escape");
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await offer.click();
+    await expect(panel).toContainText(free);
+    await expect(panel).not.toContainText(waits);
+    expect(existsSync(join(profile, "restart-calls"))).toBe(false);
   });
 
+const namesRunsItStops = () =>
   test("#4044: Restart says the bots go on only while none runs on this computer's engine, and names the runs it stops", async ({
     desktopApp,
   }) => {
@@ -913,12 +947,7 @@ test.describe("the app's own checks", () => {
     await openShell(page);
     const keep = "Your bots keep working while Clawtrate updates.";
     // This computer as the engine names it to its owner.
-    const here =
-      process.platform === "darwin"
-        ? "this Mac"
-        : process.platform === "win32"
-          ? "this PC"
-          : "this computer";
+    const here = process.platform === "win32" ? "this PC" : "this computer";
     const titlebar = page.getByTestId("titlebar");
     const panel = titlebar.getByRole("dialog", { name: "Clawtrate 1.1.0" });
     await titlebar.getByRole("button", { name: "Update available: Clawtrate 1.1.0" }).click();
@@ -947,6 +976,39 @@ test.describe("the app's own checks", () => {
     await expect(panel).not.toContainText("stops when Clawtrate restarts");
     await expect(panel).not.toContainText(keep);
   });
+
+test.describe("the app's own checks", () => {
+  test.use({ installer: "mac", quietChecks: true });
+  test("F-231: an update found at launch shows itself at the top left, and downloads on a press", async ({
+    desktopApp,
+  }) => {
+    const { page, server, filePath, rendererRequests } = desktopApp;
+    desktopApp.resume();
+    // Nobody pressed anything: the check at launch read the feed and nothing else.
+    await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
+    await openShell(page);
+    const titlebar = page.getByTestId("titlebar");
+    const button = titlebar.getByRole("button", { name: OFFER.button, exact: true });
+    await expect(button).toBeVisible();
+    expect(feedRequests(server)).toEqual(["/stable"]);
+    await button.click();
+    const panel = titlebar.getByRole("dialog", { name: OFFER.panel });
+    await panel.getByRole("button", { name: OFFER.press, exact: true }).click();
+    if (process.platform === "darwin")
+      await expect
+        .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+        .toBe("restarting");
+    else
+      await expect(
+        titlebar.getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
+      ).toBeVisible(longWait(checkWait));
+    expect(feedRequests(server)).toEqual(["/stable", filePath]);
+    expect(rendererRequests).toEqual([]);
+  });
+
+  // On a Mac the update waits for a bot at work. Elsewhere its restart stops the run.
+  if (process.platform === "darwin") namesWhoItWaitsFor();
+  else namesRunsItStops();
 });
 
 // These post real mouse input to the whole desktop: only ever on a throwaway GitHub-hosted Mac,
@@ -971,19 +1033,18 @@ if (hostedMac)
           page.getByRole("button", { name: "Restart to Update", exact: true }),
         ).toBeVisible(longWait(checkWait));
         await page.keyboard.press("Escape");
-        const button = page.getByTestId("titlebar").getByRole("button", {
-          name: "Restart to Update: Clawtrate 1.1.0",
-        });
-        const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+        const titlebar = page.getByTestId("titlebar");
+        const button = titlebar.getByRole("button", { name: OFFER.button, exact: true });
+        const panel = titlebar.getByRole("dialog", { name: OFFER.panel });
         // The button sits in its own no-drag area: the mouse reaches it.
         await pressOnScreen(pid(), page, button);
         await expect(panel).toBeVisible();
-        // Held while preparing, so the window stays to show what Restart started.
+        // Held while preparing, so the window stays to show what the press started.
         writeFileSync(join(profile, "hold-inspect"), "");
         await pressOnScreen(
           pid(),
           page,
-          panel.getByRole("button", { name: "Restart", exact: true }),
+          panel.getByRole("button", { name: OFFER.press, exact: true }),
         );
         await expect(page.getByTestId("restarting")).toContainText(
           "Your bots keep working while Clawtrate updates.",
@@ -1158,7 +1219,11 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
         await locked("Clawtrate handed the update to the macOS updater.");
         for (const [version, line] of [
           ["1.1.0", "Clawtrate 1.1.0 is running."],
-          ["0.1.0", "Clawtrate 0.1.0 is running, not 1.1.0. Check for updates to try again."],
+          // On Windows the test ends the app, which then records no quit.
+          [
+            "0.1.0",
+            /Clawtrate 0\.1\.0 is running, not 1\.1\.0\. (The app quit for the update after \d+ s|No finished quit was recorded for this update)\. Check for updates to try again\./,
+          ],
           ["unreadable", "Clawtrate couldn't confirm that it restarted into 1.1.0."],
           [
             "1.2.0",
@@ -1323,6 +1388,236 @@ test.describe("saved work across an update's restart", () => {
     await expect(first.locator(".update-result")).toContainText("Clawtrate 1.1.0 is running.");
   });
 });
+
+// The host's side of one press for this Mac's app and engine, through the same bridge its panel uses.
+const thisMac = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac?.get() ?? null,
+  );
+const pressUpdate = (page: Page, how: { now?: boolean } = {}) =>
+  page.evaluate(async (how) => {
+    const mac = (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac!;
+    const id = (await mac.get())!.ready!.id;
+    const [first, second] = await Promise.all([mac.update(id, how), mac.update(id, how)]);
+    return [first!.outcome, second!.outcome];
+  }, how);
+
+const thisMacFlow = () => {
+  test.use({ installer: "mac", quietChecks: true });
+
+  test("#9097: two presses fetch the file and restart once, and the next start says it is done", async ({
+    desktopApp,
+  }) => {
+    const { page, profile, server, filePath, relaunch } = desktopApp;
+    await expect
+      .poll(() => thisMac(page))
+      .toMatchObject({
+        running: { app: "0.1.0", engine: null },
+        ready: { version: "1.1.0", downloaded: false, blocked: null },
+        step: { kind: "idle" },
+        last: null,
+      });
+    expect(server.requests).not.toContain(filePath);
+    expect(await pressUpdate(page)).toEqual(["started", "started"]);
+    await expect
+      .poll(() => thisMac(page))
+      .toMatchObject({ step: { kind: "downloading", expected: 4_000_000 } });
+    // The server holds the rest: what it says came is never more than what was sent.
+    const { step } = (await thisMac(page))!;
+    expect(step.kind === "downloading" && step.received).toBeLessThanOrEqual(2_000_000);
+    desktopApp.resume();
+    await expect
+      .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+      .toBe("restarting");
+    // "Restarting" begins before the hand-over.
+    await expect
+      .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+      .toBe("handed-to-system");
+    expect(server.requests.filter((path) => path === filePath)).toHaveLength(1);
+    expect(readFileSync(join(profile, "restart-calls"), "utf8").trim().split("\n")).toHaveLength(1);
+
+    const next = await relaunch("1.1.0");
+    await expect
+      .poll(() => thisMac(next))
+      .toMatchObject({
+        running: { app: "1.1.0" },
+        step: { kind: "idle" },
+        last: { kind: "done", from: "0.1.0", version: "1.1.0" },
+      });
+    await next.evaluate(() =>
+      (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac!.seen(),
+    );
+    expect((await thisMac(next))!.last).toBeNull();
+  });
+
+  test("#9097: Update in the panel updates the app, and the chat and draft come back", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    const { page, server, filePath, relaunch } = desktopApp;
+    await openNewBot(page, BOT);
+    const draft = "Ask about the boat tomorrow";
+    const box = page.getByTestId("composer-input");
+    await box.fill(draft);
+    await box.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(10, 18));
+    const entry = (page: Page, name: string) =>
+      page.getByTestId("titlebar").getByRole("button", { name, exact: true });
+    const panel = page.locator('[data-testid="this-mac-panel"]:popover-open');
+    await entry(page, "Update available").click();
+    await expect(panel).toContainText("An update is ready");
+    expect(server.requests).not.toContain(filePath);
+    await panel.getByRole("button", { name: "Update", exact: true }).dblclick();
+    await expect(panel).toContainText("Downloading the update…");
+    desktopApp.resume();
+    await expect
+      .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+      .toBe("restarting");
+    // "Restarting" begins before the hand-over.
+    await expect
+      .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+      .toBe("handed-to-system");
+    expect(server.requests.filter((path) => path === filePath)).toHaveLength(1);
+
+    const next = await relaunch("1.1.0");
+    const back = next.getByTestId("composer-input");
+    await expect(back).toHaveValue(draft, { timeout: 60_000 });
+    await expect
+      .poll(() =>
+        back.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd]),
+      )
+      .toEqual([10, 18]);
+    await entry(next, "Updated to 1.1.0").click();
+    await next.keyboard.press("Escape");
+    await expect(entry(next, "Updated to 1.1.0")).toHaveCount(0);
+  });
+
+  test("#9097: the app killed during the download comes back to the chat and draft, says so, and Settings still updates it", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    const { page, profile, relaunch } = desktopApp;
+    await openNewBot(page, BOT);
+    const draft = "Keep this while it updates";
+    const box = page.getByTestId("composer-input");
+    await box.fill(draft);
+    await box.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(5, 9));
+    // Kept as soon as the typing pauses: a crash leaves no time for it.
+    await expect
+      .poll(() => {
+        const kept = join(profile, "draft-place");
+        return existsSync(kept) && readFileSync(kept, "utf8").includes('"start":5,"end":9');
+      })
+      .toBe(true);
+    await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
+    await pressUpdate(page);
+    await expect.poll(async () => (await thisMac(page))?.step.kind).toBe("downloading");
+    process.kill(desktopApp.pid(), "SIGKILL");
+    desktopApp.resume();
+    const next = await relaunch("0.1.0");
+    await expect
+      .poll(() => thisMac(next))
+      .toMatchObject({
+        running: { app: "0.1.0" },
+        ready: { version: "1.1.0" },
+        last: { kind: "failed", at: "download", reason: "interrupted", again: true },
+      });
+    const back = next.getByTestId("composer-input");
+    await expect(back).toHaveValue(draft, { timeout: 60_000 });
+    await expect
+      .poll(() =>
+        back.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd]),
+      )
+      .toEqual([5, 9]);
+    await openUpdates(next);
+    await next.getByRole("button", { name: "Download", exact: true }).click();
+    await expect(next.getByRole("button", { name: "Restart to Update", exact: true })).toBeVisible(
+      longWait(checkWait),
+    );
+    await expect.poll(async () => (await thisMac(next))?.ready?.downloaded).toBe(true);
+  });
+
+  test("#9097: two restarts in a row without the new version lead to the download page", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    desktopApp.resume();
+    let { page } = desktopApp;
+    for (const last of [{ again: true }, { again: false, byHand: true }]) {
+      await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
+      await pressUpdate(page);
+      // "Restarting" begins before the hand-over, and only a restart that was handed over counts.
+      await expect
+        .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+        .toBe("handed-to-system");
+      page = await desktopApp.relaunch("0.1.0");
+      await expect
+        .poll(async () => (await thisMac(page))?.last)
+        .toMatchObject({ kind: "failed", at: "restart", reason: "old-version", ...last });
+    }
+  });
+
+  test("#9097: a bot at work finishes first, and the same chat, draft and selection come back", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    const { page, profile, relaunch } = desktopApp;
+    desktopApp.resume();
+    await openNewBot(page, BOT);
+    await say(page, ASKED);
+    const stop = page.getByRole("button", { name: `Stop ${BOT}` });
+    await expect(stop).toBeVisible();
+    // The chat can show the run before the app's list has it. Then the restart's own look finds it.
+    writeFileSync(join(profile, "asks-first"), "");
+    await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
+    await pressUpdate(page);
+    await expect
+      .poll(() => thisMac(page), longWait(checkWait))
+      .toMatchObject({
+        step: { kind: "waiting", for: "bots" },
+        working: [{ bot: BOT, asks: false }],
+        ready: { downloaded: true },
+      });
+    // Nothing was handed over, also where that look was what found the run.
+    expect((await hostReading(page)()).state.kind).toBe("verified");
+    const draft = "Write this down for me";
+    const box = page.getByTestId("composer-input");
+    await box.fill(draft);
+    await box.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(6, 10));
+    // As its run ends by itself: the person presses nothing of the update again.
+    await page.evaluate(() => {
+      const mac = (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac!;
+      const seen = window as unknown as ProbeWindow;
+      seen.seenUpdates = [];
+      mac.subscribe(({ step }) => seen.seenUpdates.push(step.kind));
+    });
+    await stop.press("Enter");
+    await box.focus();
+    await expect
+      .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+      .toBe("restarting");
+    // It is written down before it is announced, so the announcement can come a moment later.
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates.at(-1)))
+      .toBe("restarting");
+    // "Restarting" begins before the hand-over.
+    await expect
+      .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+      .toBe("handed-to-system");
+
+    const next = await relaunch("1.1.0");
+    const back = next.getByTestId("composer-input");
+    await expect(back).toHaveValue(draft, { timeout: 60_000 });
+    await expect(back).toBeFocused();
+    await expect
+      .poll(() =>
+        back.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd]),
+      )
+      .toEqual([6, 10]);
+    await expect.poll(async () => (await thisMac(next))?.last).toMatchObject({ kind: "done" });
+  });
+};
+// Only a Mac offers it.
+if (process.platform === "darwin") test.describe("this Mac's update with one press", thisMacFlow);
 
 test.describe("unsigned build", () => {
   test.use({ installer: "unsigned" });

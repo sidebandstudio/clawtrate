@@ -531,6 +531,25 @@ describe("a bot's tools for its own routines", () => {
     expect(e.checkIn(id)?.schedule).toMatchObject({ expression: "30 7 * * 1-5" });
   });
 
+  it("#9323: a routine or brief in a zone's newer name is changed and proposed as in its older one", async () => {
+    const e = await engine();
+    const id = e.routine({ schedule: { ...DAILY_8, timeZone: "Asia/Kolkata" } });
+    const { runs } = JSON.parse((await e.call("list_routines", {})).text).routines[0];
+    const at = { days: runs.days, time_zone: runs.time_zone };
+    expect(at.time_zone).toBe("Asia/Kolkata");
+    expect(
+      await e.call("change_routine_schedule", { ...at, routine_id: id, time: "09:00" }),
+    ).toMatchObject({ error: false });
+    expect(e.checkIn(id)?.schedule).toEqual({
+      ...DAILY_8,
+      expression: "0 9 * * *",
+      timeZone: "Asia/Kolkata",
+    });
+    expect(
+      await e.call("propose_brief", { days: [1], time: "08:00", time_zone: at.time_zone }),
+    ).toMatchObject({ error: false });
+  });
+
   it("#4118: change_routine_schedule refuses a time, a zone or a schedule it already has, in fixed sentences", async () => {
     const e = await engine();
     const id = e.routine();
@@ -1188,6 +1207,29 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     // In a turn the person started, the bot's own first run may be sooner.
     const soon = { text: "Soon.", at: "2026-12-21T12:01:00Z" };
     expect((await e.call("schedule_check_in", soon)).error).toBe(false);
+  });
+});
+
+describe("how a routine's last run went (#9409)", () => {
+  const listed = async (e: Engine) =>
+    JSON.parse((await e.call("list_routines", {})).text).routines[0].last_run;
+
+  it("#9409: list_routines tells a run that is still going or was stopped from one that finished", async () => {
+    const e = await engine();
+    const id = e.routine();
+    const ended = (taskId: string) =>
+      until(e.record, (event) => event.kind === "turn.ended" && event.taskId === taskId);
+    const first = await runNow(e, id);
+    expect(await listed(e)).toMatchObject({ state: "sent", run: "running" });
+    const finished = ended(first);
+    e.letGo(1);
+    await finished;
+    expect(await listed(e)).toMatchObject({ state: "sent", run: "finished" });
+    const second = await runNow(e, id);
+    const stopped = ended(second);
+    e.commit("turn.stop", { turnId: e.record.snapshot(second).turns[0]!.id });
+    await stopped;
+    expect(await listed(e)).toMatchObject({ state: "sent", run: "stopped" });
   });
 });
 

@@ -345,7 +345,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
-    ...(asking === undefined ? {} : { asking }),
+    ...(asking === undefined ? {} : { asking, waitingSince: asking.createdAt }),
     ...openRequestsOf(task),
     ...(task.status === "waiting" &&
       task.liveHiddenQuestion === true && { liveHiddenQuestion: true }),
@@ -368,7 +368,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
         ...(task.lastRun.asks === true && { asks: true as const }),
       },
     }),
-    ...(task.running && { running: task.running }),
+    ...(task.running && { running: task.running, runStartedAt: task.running.startedAt }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.sendsApart === true && { sendsApart: true as const }),
     ...(task.waitingApart && { waitingApart: task.waitingApart }),

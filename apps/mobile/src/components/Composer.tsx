@@ -50,6 +50,7 @@
 import {
   atMenuRows,
   isStopNow,
+  isTerminal,
   menuRowsOf,
   parseThreadLinkMarkdown,
   rowsReadOn,
@@ -129,7 +130,7 @@ import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
-import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
+import { holdsOf, OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { tasksToCome } from "../presentation/access.ts";
 import { TASK_WORDS } from "../presentation/summary.ts";
@@ -638,12 +639,22 @@ export function Composer({
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const machines = client.store.get().workMachines;
+  const holds = taskKey ? holdsOf(client.store.get(), taskKey) : undefined;
   const told = useRef<Map<string, string> | null>(null);
   told.current ??= new Map(
     autoFocus
       ? (transcript?.outbox ?? []).map((m) => [
           m.id,
-          spokenState(m, connected, null, false, answersHere, engineMachine(connection), machines)!,
+          spokenState(
+            m,
+            connected,
+            null,
+            false,
+            answersHere,
+            engineMachine(connection),
+            machines,
+            holds,
+          )!,
         ])
       : [],
   );
@@ -657,6 +668,7 @@ export function Composer({
         answersHere,
         engineMachine(connection),
         machines,
+        holds,
       );
       if (now !== null && now !== said) say(redact(now));
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
@@ -980,6 +992,7 @@ export function Composer({
       return;
     const words = drafts.get(draftKey);
     if (!words.trim()) return;
+    const asker = transcript?.runs.find((each) => each.id === card.runId);
     questions.update(entryKey, (now) => ({
       ...now,
       sending: true,
@@ -995,6 +1008,8 @@ export function Composer({
         stamp: opened,
         questionId: card.id,
         answers: { [card.questions[0]!.id]: [trimTyped(words)] },
+        // A run stopped by the time this arrives isn't started again by its answer.
+        ...(asker && !isTerminal(asker.state) && { liveOnly: true as const }),
       });
       questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -1180,6 +1195,7 @@ export function Composer({
       replyTo ? chosen : null,
       edit,
     );
+    attach.sent();
     if (replyTo) latest.current.onReply?.(replyTo, null);
     let handed = (_ok: boolean) => {};
     let ended = () => {};
@@ -1436,6 +1452,7 @@ export function Composer({
       sending.current ||
       skill.pendingChip ||
       attach.count > 0 ||
+      quotes.length > 0 ||
       attach.view.sendReason !== null
     )
       return;
@@ -1599,7 +1616,7 @@ export function Composer({
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
     !namedBot && !questionId && !sample && taskKey !== null && !bot?.needsSubscription
-      ? sendMenu(view, !!edit || attach.count > 0, decided)
+      ? sendMenu(view, !!edit || attach.count > 0 || quotes.length > 0, decided)
       : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
@@ -1611,7 +1628,10 @@ export function Composer({
     };
   }, [owner]);
   // Why the sheet leaves out Tell it now or Send when it's done; and why it has no new task.
-  const note = [sendMenuNote(view, decided, behind, name), attach.count > 0 ? M.noFiles : null]
+  const note = [
+    sendMenuNote(view, decided, behind, name),
+    attach.count > 0 ? M.noFiles : quotes.length > 0 ? M.noQuotes : null,
+  ]
     .filter((line) => line !== null)
     .join("\n");
   /**

@@ -102,6 +102,7 @@ async function installed({
     closing: new AbortController().signal,
     now: Date.now,
     step: () => {},
+    pathLeft: () => {},
     isThere: async () => false,
     stopped: () => false,
     began: () => {},

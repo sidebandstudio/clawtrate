@@ -89,6 +89,11 @@ function scheduleOf(
   const schedule = when(job.schedule, text(job.timezone) ?? zone);
   if (typeof schedule === "string") return schedule;
   if (typeof job.prompt !== "string" || !job.prompt.trim()) return HERMES_WHY.noPrompt;
+  // Brought over, it would run for ever. A one-off always has a limit, of one run.
+  if (schedule.kind !== "at" && Number(record(job.repeat).times) > 0) return HERMES_WHY.limitedRuns;
+  const skills = (Array.isArray(job.skills) ? job.skills : [job.skill]).flatMap(
+    (each) => text(each) ?? [],
+  );
   // Hermes runs a job when `enabled` (on unless set) is truthy and the job is not paused.
   const state = text(job.state);
   const paused = state === "paused" || Boolean(job.paused_at);
@@ -106,6 +111,10 @@ function scheduleOf(
     enabled: (job.enabled === undefined || Boolean(job.enabled)) && !paused && !finished,
     ...(finished ? { finished } : {}),
     when: schedule,
-    message: job.prompt,
+    // Hermes loads the job's skills into each run; a routine here names them to its bot.
+    message:
+      skills.length > 0
+        ? `Use the ${skills.join(", ")} skill${skills.length > 1 ? "s" : ""}.\n\n${job.prompt}`
+        : job.prompt,
   };
 }

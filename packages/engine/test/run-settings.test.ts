@@ -348,6 +348,11 @@ describe("a bot's own effort", () => {
     });
   });
 
+  it("#9348: what a bot hears about more effort is true with a plan and with an API key", () => {
+    expect(setEffort.description).toContain("Higher uses more tokens.");
+    expect(setEffort.description).not.toMatch(/\bplan\b/);
+  });
+
   it("#9118: think harder and think less go one level from what runs now, also from the model's own level", async () => {
     const s = own({ effort: null });
     expect(await s.run(setEffort, { effort: "higher" })).toBe(
@@ -423,6 +428,18 @@ describe("a bot's own fast mode", () => {
       expect(t.lines()).toEqual([]);
     }
     expect([off.pip().fast, on.pip().fast, slow.pip().fast]).toEqual([false, true, true]);
+  });
+
+  it("#9426: in a chat with its own fast mode, it isn't said to be as asked already without that", async () => {
+    for (const on of [true, false]) {
+      const s = own({ fast: on });
+      s.commit("task.model.set", { taskId: s.taskId, fast: !on });
+      expect(await s.run(setFastMode, { on })).toBe(
+        `Fast mode is already ${on ? "on" : "off"} for you, but this task has its own choice, ` +
+          `fast mode ${on ? "off" : "on"}, which it keeps. Nothing was changed. ` +
+          "The person can change it in this chat's message box.",
+      );
+    }
   });
 
   it("#3873: set_fast_mode turns it off on a model with no fast mode too, so a task whose own model has one, and takes the setting from the bot, stops running fast", async () => {

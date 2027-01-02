@@ -25,6 +25,7 @@ import type { Attached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, type Drafts } from "../src/drafts.ts";
+import { dropQuotes } from "../../../packages/ui/src/quotes.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext } from "../src/runtime.ts";
 import { ReplyBar } from "../src/components/MessageActions.tsx";
@@ -314,10 +315,15 @@ async function drawEngine(
   } = {},
 ): Promise<Drawn> {
   const client = chat.me.client;
-  const drafts = createDrafts(screen.storage ?? memoryStorage(), client.store);
-  const commands: BridgeCommand[] = [];
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token: SECRET }));
+  const drafts = createDrafts(
+    screen.storage ?? memoryStorage(),
+    client.store,
+    undefined,
+    secrets.redact,
+  );
+  const commands: BridgeCommand[] = [];
   const runtime = chat.runtime({
     threadReads: createStore<readonly string[]>([]),
     send: (command: BridgeCommand) => {
@@ -1546,6 +1552,57 @@ describe("a quote's comment not sent yet (#5864)", () => {
     expect(all(drawn, "quote-sheet")).toHaveLength(0);
     expect(inBox(drawn)).toEqual(["Is this right?", "And this?"]);
   });
+
+  /** iOS closes the app, and the chat is opened again on what the phone had stored. */
+  async function relaunch(chat: EngineChat, drawn: Drawn, storage: Kept) {
+    await act(() => drawn.drafts.saveBeforePairing());
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    dropQuotes(chat.me.client.state.connection.gatewayId, chat.key);
+    const back = await drawEngine(chat, { storage: kept });
+    await act(() => back.drafts.ready);
+    return { back, kept };
+  }
+  type Kept = ReturnType<typeof memoryStorage>;
+
+  it("#9339: a quote in the box, and a comment still being typed, are in the box after iOS closes the app, until they are removed", async () => {
+    const chat = await onEngine({ reply: REPLY });
+    const storage = memoryStorage();
+    const drawn = await drawEngine(chat, { storage });
+    await quoteInBar(drawn, "Is this right?");
+    await press(one(drawn, "quote-add"));
+    await quoteInBar(drawn, "And th");
+    await act(async () => one(drawn, "quote-comment").props.onChangeText("And this?"));
+
+    const { back, kept } = await relaunch(chat, drawn, storage);
+    expect(all(back, "composer-quote").map(textOf)[0]).toContain(PASSAGE);
+    expect(inBox(back)).toEqual(["Is this right?", "And this?"]);
+
+    await press(all(back, "composer-quote-remove")[0]!);
+    const again = await relaunch(chat, back, kept);
+    expect(inBox(again.back)).toEqual(["And this?"]);
+    await press(one(again.back, "composer-quote-remove"));
+    const last = await relaunch(chat, again.back, again.kept);
+    expect(all(last.back, "composer-quote")).toHaveLength(0);
+  });
+
+  it("#9339: after iOS closes the app, a comment given up with Cancel or holding a secret isn't in the box", async () => {
+    const chat = await onEngine({ reply: REPLY });
+    const storage = memoryStorage();
+    const drawn = await drawEngine(chat, { storage });
+    await quoteInSheet(drawn, "Is this right?");
+    await act(() => drawn.drafts.saveBeforePairing());
+    expect([...storage.data.values()].join()).toContain("Is this right?");
+    await press(one(drawn, "quote-add"));
+    await press(one(drawn, "composer-quote-remove"));
+    await quoteInBar(drawn, "Given up");
+    await press(one(drawn, "quote-cancel"));
+    await quoteInBar(drawn, `The token is ${SECRET}`);
+    await act(() => drawn.drafts.saveBeforePairing());
+    expect([...storage.data.values()].join()).not.toContain(SECRET);
+    const { back } = await relaunch(chat, drawn, storage);
+    expect(all(back, "composer-quote")).toHaveLength(0);
+  });
 });
 
 describe("the answer bar above the composer (#3824)", () => {
@@ -1630,6 +1687,7 @@ describe("the answer bar above the composer (#3824)", () => {
             sends: true,
             onAdd: () => null,
             onKeep: () => {},
+            onTyped: () => {},
             onSend: async () => null,
             onCancel: () => {},
           }),

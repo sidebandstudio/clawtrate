@@ -1,15 +1,13 @@
-import { CopyFace, useCopied } from "../copied.tsx";
+import { CopyFace, CopySaid, useCopied } from "../copied.tsx";
 
 export function NotPutBack({
   lost,
-  announce,
   onDismiss,
 }: {
   lost: { text: string; error: string };
-  announce?: (message: string) => void;
   onDismiss: () => void;
 }) {
-  const { copied, copy } = useCopied();
+  const { copied, said, copy } = useCopied();
   return (
     <div
       className="b-note memory-item"
@@ -21,17 +19,10 @@ export function NotPutBack({
         <textarea className="input" readOnly rows={3} value={lost.text} />
       </label>
       <div className="b-actions">
-        <button
-          type="button"
-          className="button"
-          onClick={() =>
-            void copy(lost.text).then((result) =>
-              announce?.(result === "copied" ? "Copied note" : "Couldn't copy."),
-            )
-          }
-        >
+        <button type="button" className="button" onClick={() => void copy(lost.text)}>
           <CopyFace copied={copied}>Copy</CopyFace>
         </button>
+        <CopySaid said={said} />
         <button type="button" className="button" onClick={onDismiss}>
           Dismiss
         </button>

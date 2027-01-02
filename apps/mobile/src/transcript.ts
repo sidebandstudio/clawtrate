@@ -95,7 +95,7 @@ import {
   statusLineFor,
   type AvatarState,
 } from "../../../packages/ui/src/live.ts";
-import { STATE_WORDS } from "./presentation/summary.ts";
+import { STATE_WORDS } from "../../../packages/ui/src/run-state.ts";
 
 import { changesDue } from "../../../packages/ui/src/task-model.ts";
 import { modelChangeWords, type ModelChange } from "./presentation/task-model.ts";
@@ -405,11 +405,10 @@ export function runningWords(
   // A task update can follow the end of its run. Use the run's reported start before
   // falling back to when the task row changed.
   if (transcript && endedSince(transcript, task.runStartedAt ?? task.updatedAt)) return null;
-  // The gateway's row says it runs before this client has seen the run. That is
-  // news only while connected; a row kept from before is what was last seen.
+  // The task list says it runs before this client has seen the run.
   if (link.connected)
     return {
-      text: `The gateway reports a run for ${botName}.`,
+      text: "Working",
       name: botName,
       tone,
       state: "working",

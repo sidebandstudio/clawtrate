@@ -5,17 +5,21 @@
 // was kept for opens at its start; a file read for the first time too.
 
 import type { ClawtrateBridge } from "@clawtrate/core";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactRequest } from "./ArtifactReader.tsx";
 import { taskFileKey } from "./files-format.ts";
 import type { ReaderSource } from "./Reader.tsx";
 import {
   dropPlace,
   handedFileKey,
+  keepCells,
+  type KeptCells,
   type KeptPlace,
   keepRead,
+  keptCells,
   keptPlace,
   type PlaceWhere,
+  type ShownAs,
   type Top,
 } from "./read-places.ts";
 
@@ -270,4 +274,28 @@ export function fileWhere(
 export function useFileWhere(bridge: ClawtrateBridge, source: ReaderSource): PlaceWhere | null {
   const [where] = useState(() => fileWhere(bridge.getState().connection, source));
   return where;
+}
+
+/**
+ * What a reader gives the tables it draws (`KeptRange`): the selected cells kept with the file's
+ * place as they change, for this content (#3864), each sheet its own, so the file opens again, or in
+ * the whole window, with them selected. The order and filter of each table outlive one drawing of it
+ * (Source, then Preview, or another sheet and back), but not the file's closing (#1504).
+ */
+export function useKeptRange(where: PlaceWhere | null, version: string | null) {
+  const [shownAs] = useState(() => new Map<string | null, ShownAs>());
+  return useMemo(
+    () =>
+      version === null
+        ? null
+        : {
+            shownAs: (sheet: string | null) => shownAs.get(sheet) ?? null,
+            showAs: (sheet: string | null, now: ShownAs) => void shownAs.set(sheet, now),
+            kept: (sheet: string | null) => where && keptCells(where, version, sheet),
+            keep: (sheet: string | null, cells: KeptCells | null) => {
+              if (where) keepCells(where, version, sheet, cells);
+            },
+          },
+    [version, where, shownAs],
+  );
 }

@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
-import { flushFolder } from "../src/bots/files.ts";
+import { flushFolder, hashText } from "../src/bots/files.ts";
 import {
   REFERENCE_CHANGED,
   REFERENCE_GONE,
@@ -317,6 +317,90 @@ describe("references a person gives a bot", () => {
     writeFileSync(join(folder, "references", ".notes"), "x");
     const listed = read("bot.references") as { value: { files: { name: string }[] } };
     expect(listed.value.files.map((file) => file.name)).toEqual(["trip.txt"]);
+  });
+
+  it("#9021: a file keeps its name in any language, to open, list, check, name to the bot and remove", async () => {
+    const { folder, call, read, start } = setUp();
+    const names = ["履歴書.txt", "Отчёт за май.csv", "Trip (2).md"];
+    for (const name of names)
+      expect(call("bot.reference.add", { name, text: TRIP, onlyNew: true })).toEqual({ value: {} });
+    expect(readdirSync(join(folder, "references")).toSorted()).toEqual(names.toSorted());
+    const listed = () =>
+      (read("bot.references") as { value: { files: { name: string }[] } }).value.files;
+    expect(listed().map((file) => file.name)).toEqual(expect.arrayContaining(names));
+    for (const name of names)
+      expect(read("bot.reference", { name })).toEqual({ value: { name, text: TRIP } });
+    expect(read("bot.references.check", { names })).toMatchObject({
+      value: {
+        files: expect.arrayContaining(
+          names.map((name) => ({ name, now: "here", addedAt: expect.any(Number) })),
+        ),
+      },
+    });
+    // Quoted, so none of it reads as Clawtrate's words.
+    const text = await start();
+    for (const name of names) expect(text).toContain(`\n- "references/${name}"\n`);
+    for (const name of names) expect(call("bot.reference.remove", { name })).toEqual({ value: {} });
+    expect(listed()).toEqual([]);
+    expect(readdirSync(join(folder, "references"))).toEqual([]);
+  });
+
+  it("#9021: an older file can still be opened and removed under its stored name", () => {
+    const { folder, record, read, call } = setUp();
+    mkdirSync(join(folder, "references"), { recursive: true });
+    const name = process.platform === "win32" ? "a".repeat(201) : "notes.";
+    writeFileSync(join(folder, "references", name), TRIP);
+    record.giveReference("bot-1", name, 1, hashText(TRIP), Buffer.byteLength(TRIP), [], false);
+    expect(read("bot.reference", { name })).toEqual({ value: { name, text: TRIP } });
+    expect(call("bot.reference.remove", { name })).toEqual({ value: {} });
+    expect(existsSync(join(folder, "references", name))).toBe(false);
+  });
+
+  it("#9021: two names that differ only in Unicode form or in case are one file", () => {
+    const { folder, call, read } = setUp();
+    const add = (name: string) => call("bot.reference.add", { name, text: TRIP, onlyNew: true });
+    // As a Mac may hand it out: the letter and its accent apart.
+    expect(add("Re\u0301sume\u0301.txt")).toEqual({ value: {} });
+    expect(readdirSync(join(folder, "references"))).toEqual(["R\u00e9sum\u00e9.txt"]);
+    expect(read("bot.reference", { name: "R\u00e9sum\u00e9.txt" })).toHaveProperty("value");
+    for (const name of ["R\u00e9sum\u00e9.txt", "Re\u0301sume\u0301.txt", "R\u00c9SUM\u00c9.txt"])
+      expect(add(name)).toEqual({ refused: REFERENCE_THERE });
+    expect(add("ОТЧЁТ.csv")).toEqual({ value: {} });
+    expect(add("отчёт.csv")).toEqual({ refused: REFERENCE_THERE });
+    expect(add("Straße.txt")).toEqual({ value: {} });
+    expect(add("STRASSE.txt")).toEqual({ refused: REFERENCE_THERE });
+    expect(add("ΟΣ.txt")).toEqual({ value: {} });
+    expect(add("οσ.txt")).toEqual({ refused: REFERENCE_THERE });
+  });
+
+  it("#9021: a name that could add a line to what the bot is told, hide a part of itself or not be written is refused", () => {
+    const { folder, call } = setUp();
+    for (const name of [
+      "履歴\n書.txt",
+      "履歴\u2028書.txt",
+      "履歴\u202e書.txt",
+      "履歴\u200b書.txt",
+      "<履歴>.txt",
+      '履"歴.txt',
+      "履:歴.txt",
+      " 履歴.txt",
+      "履歴.txt ",
+      ".履歴",
+      "履/歴.txt",
+      "履歴.tmp",
+      "NUL .txt",
+      "trip.",
+      "履~1.txt",
+      "LPT².txt",
+      `${"履".repeat(66)}.txt`,
+    ])
+      expect(call("bot.reference.add", { name, text: TRIP }), JSON.stringify(name)).toEqual({
+        refused: REFERENCE_NAME_REFUSED,
+      });
+    expect(existsSync(join(folder, "references"))).toBe(false);
+    expect(call("bot.reference.add", { name: `${"履".repeat(65)}.txt`, text: TRIP })).toEqual({
+      value: {},
+    });
   });
 
   it("#3857: a file the bot wrote into references/ is neither named to it nor listed as given", async () => {

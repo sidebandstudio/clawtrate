@@ -388,7 +388,7 @@ Each round's verdict is `passed`, `failed`, `inconclusive` (the feed offered a n
 
 ### Check an update beside a background engine
 
-The [Background update](../../.github/workflows/background-update.yml) workflow checks that a Mac app connected to the engine in the background of the same Mac updates itself and comes back on that engine. It is started by hand only, with two published versions, and nothing waits for it. On GitHub-hosted Macs that are discarded afterwards, it installs the first version's engine as a service with a stand-in for `codex app-server` ([stand-in-codex.mjs](../../e2e-packaged/background-update/stand-in-codex.mjs)), and opens the first version's app through Launch Services on its ordinary data folder ([check.ts](../../e2e-packaged/background-update/check.ts)). A second device, a connection of the check's own on the same Mac, makes a bot and a chat. The check then presses the app's own Update button, Download and Restart. Never run `check.ts` on a person's Mac: it installs a service, writes to the keychain and replaces the app.
+The [Background update](../../.github/workflows/background-update.yml) workflow checks that a Mac app connected to the engine in the background of the same Mac updates itself and comes back on that engine. It is started by hand only, with two published versions, and nothing waits for it. On GitHub-hosted Macs that are discarded afterwards, it installs the first version's engine as a service with a stand-in for `codex app-server` ([stand-in-codex.mjs](../../e2e-packaged/background-update/stand-in-codex.mjs)), and opens the first version's app through Launch Services on its ordinary data folder ([check.ts](../../e2e-packaged/background-update/check.ts)). A second device, a connection of the check's own on the same Mac, makes a bot and a chat. The check then presses the app's own Update button, Download and Restart. When the first version updates with one press, it opens "Update available", waits until the panel offers the second version for the app and the engine, and presses Update. Never run `check.ts` on a person's Mac: it installs a service, writes to the keychain and replaces the app.
 
 ```sh
 gh workflow run background-update.yml -f from=<version> -f to=<version>
@@ -402,11 +402,11 @@ It runs two rounds, each on a Mac of its own. In `first`, the app connects by it
 - The same bot and chat are in the engine's record and in the window.
 - No question is on the screen, the app's or macOS's.
 - One copy of the app runs, with no process left from before.
-- The engine's process never stopped, and it still has its version.
+- The engine's process never stopped, and it still has its version. When the first version updates with one press, the engine is the second version instead, and still the same engine.
 
-A round fails, and says that it wasn't checked, when the first version gave it nothing to check. It also fails when the app is offered another version than the second. The run passes only when both rounds do. The `background-update-summary` artifact holds the answer, with the macOS each round ran on.
+A round fails, and says that it wasn't checked, when the first version gave it nothing to check. It also fails when the app is offered another version than the second. The run passes only when both rounds do. While `JOINS_THIS_MAC` ([mode.ts](../../apps/desktop/src/engine/mode.ts)) is off, no app joins that engine, so both rounds end as not checked and only a rehearsal has something to try. The `background-update-summary` artifact holds the answer, with the macOS each round ran on.
 
-`-f rehearse=true` tries only the update and the presses, in one round. Its app has no bots and opens on the welcome page, so the check presses Skip for now there, before the update and after it. Its verdict is `rehearsed`, never `passed`.
+`-f rehearse=true` tries only the update and the presses, in one round. Its app has an engine of its own, so the one in the background never stops. It has no bots and opens on the welcome page, so the check presses Skip for now there, before the update and after it. Its verdict is `rehearsed`, never `passed`.
 
 ### The owner's signed trial
 

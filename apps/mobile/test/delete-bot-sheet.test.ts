@@ -10,7 +10,12 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import {
+  ROUTINES_STOP,
+  routinesUndoLine,
+  TEAM_ROUTINES_PAUSE,
+} from "../../../packages/ui/src/bots/delete-words.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { createSecrets } from "../src/host/secrets.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -320,6 +325,47 @@ it("F-050: a delete the engine answered ends on a short sheet, as tall as what i
   expect(onClose).not.toHaveBeenCalled();
   await act(async () => close.props.onPress({ nativeEvent: {} }));
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("#9372: the sheet names who waits for the bot's answer and each routine that stops, with what Undo does for them, in the Mac's words", async () => {
+  const at = { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null } as const;
+  const routines = {
+    on: [
+      { id: "r1", name: "Morning rounds", schedule: { ...at, name: null }, nextRunAt: null },
+      { id: "r2", name: "Tour", schedule: { ...at, name: null }, nextRunAt: null, lead: "Marlow" },
+    ],
+    paused: 0,
+  };
+  const waiting = [{ bot: "Marlow", by: "bot" as const, team: "Homes" }];
+  await open(engineRead({ routines, waiting, restorable: true }), vi.fn());
+  expect(textOf(byId("bot-delete-teams"))).toBe(
+    "Marlow is waiting for Pip's answer in the team Homes, and won't get it.",
+  );
+  expect(textOf(byId("bot-delete-routines"))).toBe(
+    `${ROUTINES_STOP}• Morning rounds• Marlow’s team routine Tour`,
+  );
+  const said = () => textOf(byId("bot-delete-sheet"));
+  expect(said()).toContain(TEAM_ROUTINES_PAUSE);
+  expect(said()).toContain(routinesUndoLine(routines));
+  // Without Undo nothing puts them back, and with none on there is nothing to list.
+  await open(engineRead({ routines }));
+  expect(said()).not.toContain("Undo puts");
+  await open(engineRead({ routines: { on: [], paused: 2 } }));
+  expect(said()).not.toContain(ROUTINES_STOP);
+  expect(said()).not.toContain("is waiting for");
+});
+
+it("#9372: a routine due tomorrow is due today once midnight has passed on an open sheet", async () => {
+  const late = new Date(2026, 9, 5, 23, 59, 50).getTime();
+  vi.useFakeTimers({ now: late, toFake: ["Date", "setInterval", "clearInterval"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const schedule = { kind: "cron", expr: "0 8 * * *", everyMs: null, tz: null, at: null } as const;
+  const nextRunAt = new Date(2026, 9, 6, 8).getTime();
+  const on = [{ id: "r1", name: "Rounds", schedule: { ...schedule, name: null }, nextRunAt }];
+  await open(engineRead({ routines: { on, paused: 0 } }));
+  expect(textOf(byId("bot-delete-routines"))).toContain("due tomorrow");
+  await act(async () => void vi.advanceTimersByTime(30_000));
+  expect(textOf(byId("bot-delete-routines"))).toContain("due today");
 });
 
 it("#8229: keeping the folder offers Undo and hands the confirmed delete to the screen under the sheet", async () => {

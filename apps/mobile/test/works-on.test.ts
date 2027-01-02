@@ -3,6 +3,7 @@
 // here, and what a chat and Home say while its machine isn't connected. The machines, accounts and
 // bots are made up, as the engine's client folds them; a move's answer is the test's.
 import {
+  DEFAULT_MODEL,
   initialState,
   MAX_WORK_MACHINES,
   type Bot,
@@ -626,6 +627,65 @@ describe("#8891: on iPhone, a move to a plan that doesn't list the bot's model",
       await move();
       const { model: kept } = state.accounts.bindings[0]!;
       expect(changes()).toEqual([[expect.objectContaining({ model: kept, effort: "high" })]]);
+    }
+  });
+});
+
+describe("#9372: on iPhone, a move says what it changes before Move", () => {
+  const pick = async (state: ClawtrateState, agent: string, to: string | null = null) => {
+    await draw(createElement(MoveSheet, { bot: state.bots[0]!, to, state, onClose: vi.fn() }));
+    await act(async () => byId(`move-bot-choice-${agent}`).props.onPress({ nativeEvent: {} }));
+  };
+  const onCodex = (models: CatalogModel[]) =>
+    stateWith({
+      accounts: {
+        ...stateWith().accounts,
+        models,
+        accounts: [account("codex:codex"), account("opencode:opencode")],
+        bindings: [{ ...bound("codex", "codex:codex"), model: "garden" }],
+      },
+    });
+  const paid: CatalogModel = {
+    ...{ provider: "opencode", id: "anthropic/big", name: "Big", available: true },
+    ...{ levels: [], defaultLevel: null, note: "Paid through Anthropic." },
+  };
+
+  it("#9372: on iPhone, a move to another program names the model the bot starts on there, and sends that one", async () => {
+    await pick(onCodex([paid]), "opencode");
+    expect(textOf(byId("move-bot-starts"))).toBe("Model: Big. Paid through Anthropic.");
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+    expect(changes()).toEqual([
+      [expect.objectContaining({ provider: "opencode", model: "anthropic/big" })],
+    ]);
+  });
+
+  it("#9372: on iPhone, a move to a program that has listed no model names none", async () => {
+    await pick(onCodex([]), "opencode");
+    expect(found("move-bot-starts")).toEqual([]);
+  });
+
+  it("#9372: on iPhone, a move to a program that picks its model itself names the listed model that is", async () => {
+    const own: CatalogModel = { ...paid, id: DEFAULT_MODEL, name: "OpenCode's default" };
+    await pick(onCodex([{ ...own, startingModelId: paid.id }, paid]), "opencode");
+    expect(textOf(byId("move-bot-starts"))).toBe("Model: Big. Paid through Anthropic.");
+    // Nothing is made up for a model that isn't listed.
+    await pick(onCodex([{ ...own, startingModelId: "anthropic/gone" }, paid]), "opencode");
+    expect(found("move-bot-starts")).toEqual([]);
+  });
+
+  it("#9372: on iPhone, a move says it ends a message that waits to be tried again, here and on another computer", async () => {
+    const task = { key: "pip-1", waitsForReset: true } as Task;
+    for (const [to, agent] of [
+      [null, "opencode"],
+      ["m-mini", "codex"],
+    ] as const) {
+      const state = { ...onCodex([paid]), tasksByBot: { pip: [task] } };
+      await pick(state, agent, to);
+      expect(textOf(byId("move-bot-ends"))).toBe(
+        "One chat has a message waiting to be tried again. It won't be tried after this change.",
+      );
+      await pick({ ...state, tasksByBot: {} }, agent, to);
+      expect(found("move-bot-ends")).toEqual([]);
     }
   });
 });

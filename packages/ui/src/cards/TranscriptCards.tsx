@@ -5,6 +5,7 @@
 // how each looks (cards.css).
 
 import {
+  openRequestsNow,
   selectLateQuestions,
   selectStartedTasks,
   serviceWaitId,
@@ -187,6 +188,8 @@ export function CardScope({
     ),
   );
   const dues = useMemo(() => new Map(JSON.parse(duesNow) as [string, number][]), [duesNow]);
+  const openNow = JSON.stringify((task && openRequestsNow(task, state)) ?? null);
+  const openRequests = useMemo(() => JSON.parse(openNow) as string[] | null, [openNow]);
   const connection = useMemo(
     () =>
       othersChat ? { ...state.connection, canOperate: false, canAnswer: false } : state.connection,
@@ -203,6 +206,7 @@ export function CardScope({
       whose,
       awayMachine,
       dues,
+      openRequests,
       connected: connection.status === "connected",
       // The one place cards send commands: a decision or an answer this connection may not give never leaves.
       invoke: (command) =>
@@ -227,6 +231,7 @@ export function CardScope({
       whose,
       awayMachine,
       dues,
+      openRequests,
       state.transcripts,
       bridge,
       runOf,

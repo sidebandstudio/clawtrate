@@ -43,16 +43,67 @@ export function replyMarkup() {
 
 /**
  * A person's own message keeps the tags they typed as words (#5887): one in a line is text in it,
- * and a block of them stands line by line, in plain text rather than as a block of code.
+ * and a block of them stands line by line, in plain text rather than as a block of code. So does a
+ * line such as `[Day]: Friday` (#9454), which Markdown takes for the address of a link and never
+ * draws: it is one only when it holds an address and a link in the message uses it.
  */
 export function typedMarkup() {
-  return (tree: Root) => {
+  return (tree: Root, file: string | { value: string | Uint8Array }) => {
+    const source = String(typeof file === "string" ? file : file.value);
+    const used = new Set<string>();
+    // The first line of a label is the one its links take.
+    const addresses = new Map<string, RootContent>();
+    const find = (node: Root | RootContent): void => {
+      if (node.type === "linkReference" || node.type === "imageReference")
+        used.add(node.identifier);
+      else if (node.type === "footnoteReference") used.add(`^${node.identifier}`);
+      else if (node.type === "definition" && !addresses.has(node.identifier))
+        addresses.set(node.identifier, node);
+      if ("children" in node) for (const child of node.children) find(child);
+    };
+    find(tree);
+    const holdsAddress = (node: RootContent | undefined) =>
+      node?.type === "definition" && /^(?:[a-z][a-z\d+.-]*:|[/~#])/i.test(node.url);
+    const unused = (node: RootContent) =>
+      node.type === "footnoteDefinition"
+        ? !used.has(`^${node.identifier}`)
+        : node.type === "definition" &&
+          !(
+            used.has(node.identifier) &&
+            addresses.get(node.identifier) === node &&
+            holdsAddress(node)
+          );
+    const typed = (node: RootContent) =>
+      source.slice(node.position!.start.offset, node.position!.end.offset).trimEnd();
     const visit = (parent: Root | RootContent) => {
       if (!("children" in parent)) return;
       const block = HOLDS_BLOCKS.has(parent.type);
       for (let i = 0; i < parent.children.length; i++) {
         const node = parent.children[i]!;
-        if (node.type !== "html") visit(node);
+        if (unused(node)) {
+          let value = typed(node);
+          let { end } = node.position!;
+          // Those right under it are one paragraph with it, line by line.
+          for (
+            let next = parent.children[i + 1];
+            next && unused(next);
+            next = parent.children[i + 1]
+          ) {
+            const between = source.slice(end.offset, next.position!.start.offset);
+            if (!/^[ \t]*\r?\n[ \t>]*$/.test(between)) break;
+            value += `\n${typed(next)}`;
+            end = next.position!.end;
+            parent.children.splice(i + 1, 1);
+          }
+          const children = [{ type: "text" as const, value }];
+          const position = { start: node.position!.start, end };
+          parent.children[i] = { type: "paragraph", children, position };
+        } else if (
+          (node.type === "linkReference" || node.type === "imageReference") &&
+          !holdsAddress(addresses.get(node.identifier))
+        ) {
+          parent.children[i] = { type: "text", value: typed(node) };
+        } else if (node.type !== "html") visit(node);
         else if (!block) parent.children[i] = { type: "text", value: node.value };
         else
           parent.children[i] = {

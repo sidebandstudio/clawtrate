@@ -33,7 +33,7 @@ export type DraftCopyHost = {
 export type CopiedTheme = { id: string; theme: string | null; paint: string | null };
 
 const COPIED =
-  /^clawtrate\.draft(?:-(?:entry|app|hand-to|chips|tasks|files|file-order|engine-files|held-files|unread-files|private-files|arrived|sending|writing|why|quotes|editing))?\.(.*)$/s;
+  /^clawtrate\.draft(?:-(?:entry|app|hand-to|chips|tasks|files|file-order|engine-files|held-files|unread-files|private-files|arrived|sending|joining|writing|why|quotes|editing))?\.(.*)$/s;
 /** A draft of one engine, by its verified id: a chat's or a bot page's, or a reply in a thread. */
 const OF_ENGINE = /^(?:(?:kept\/)?engine:[^|]+\||\["engine:)/;
 /** What is typed over a bot's own instructions, by its engine and the bot. */

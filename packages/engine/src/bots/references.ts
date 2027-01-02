@@ -6,6 +6,8 @@
 // from a reference goes to its memory and its skills, each with where it came from.
 import { lstatSync, readdirSync, unlinkSync, type Stats } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { quotedName } from "@clawtrate/agents";
+import { foldedGivenName as foldedName, isGivenName } from "@clawtrate/core";
 import {
   asMessage,
   BotError,
@@ -13,8 +15,6 @@ import {
   confirmFolders,
   entryAt,
   hashText,
-  isDeviceName,
-  isNewPlainName,
   isOwnName,
   PLAIN_NAME,
   readSteadyBytes,
@@ -38,7 +38,7 @@ export const REFERENCES_FOLDER = "references";
 export const REFERENCE_FILES_MAX = 50;
 
 export const REFERENCE_NAME_REFUSED =
-  "A file's name starts with a letter or digit and has only letters, digits, dots, dashes and underscores.";
+  "That name can't be used for a file. Give yours another name.";
 export const REFERENCE_NOT_TEXT = "Only a text file can be given to a bot here.";
 export const REFERENCE_TOO_LARGE = "That file is larger than 1 MB.";
 export const REFERENCE_TOO_MANY = `A bot can be given at most ${REFERENCE_FILES_MAX} files.`;
@@ -78,10 +78,19 @@ export type GivenReference = {
 };
 
 /** A name as a folder that ignores case and Unicode form takes it: two that fold alike are one. */
-export const foldedName = (name: string): string => name.normalize("NFKC").toLowerCase();
+export { foldedName };
 
-const isName = (name: string): boolean =>
-  PLAIN_NAME.test(name) && !isDeviceName(name) && !name.endsWith(".tmp");
+const isName = (name: string, platform?: NodeJS.Platform): boolean =>
+  isOwnName(name, platform) &&
+  // Older engines also kept longer plain names and, on Unix, names ending in a dot.
+  (PLAIN_NAME.test(name) ? !name.endsWith(".tmp") : isGivenName(name));
+
+/**
+ * `text`, a given file's name or its path, as a bot is told it: quoted unless its name is plain, so
+ * none reads as Clawtrate's words.
+ */
+export const namedToBot = (name: string, text = name): string =>
+  PLAIN_NAME.test(name) ? text : quotedName(text);
 
 /** What a home may send with a session for this computer to check in the bot's folder. */
 export function areGivenReferences(value: unknown): value is GivenReference[] {
@@ -90,8 +99,9 @@ export function areGivenReferences(value: unknown): value is GivenReference[] {
   for (const file of value as unknown[]) {
     if (typeof file !== "object" || file === null) return false;
     const { name, size, hash, addedAt, imported } = file as Record<string, unknown>;
-    if (typeof name !== "string" || name.length > 255 || !isName(name) || names.has(name))
-      return false;
+    if (typeof name !== "string" || name.length > 255 || names.has(name)) return false;
+    // By any computer's rules: one this disk can't hold is a file that isn't here, not a bad list.
+    if (!isName(name, "linux")) return false;
     if (
       typeof size !== "number" ||
       !Number.isSafeInteger(size) ||
@@ -357,21 +367,25 @@ export function* copiedFiles(folder: string): Generator<void, CopiedReference[]>
     return [];
   }
   const files: CopiedReference[] = [];
-  for (const name of names.filter(isName)) {
+  for (const name of names) {
     yield;
+    // A Mac's older disks list a name in another form than it was given.
+    const given = name.normalize("NFC");
+    if (!isName(given)) continue;
     const bytes = bytesOf(folders, name);
-    if (bytes !== undefined) files.push({ name, hash: hashText(bytes), size: bytes.byteLength });
+    if (bytes !== undefined)
+      files.push({ name: given, hash: hashText(bytes), size: bytes.byteLength });
   }
   return files;
 }
 
 /**
  * Puts `text` in the bot's `references/` as `name`, and answers its hash and size for the caller
- * to record as given. Refused for a name that is not plain, a text with a control character, one
- * past `BOT_FILE_MAX_BYTES`, a name of a file the person gave that the bot still has (`files`), in
- * any case or Unicode form, or one file too many of those it has. A file of that name the bot no
- * longer has as given, or one the person never gave, is replaced: the folder is theirs to give from.
- * One that can't be read is refused as a name taken: what it holds may still be the person's. With
+ * to record as given. Refused for a name that isn't one (`isGivenName`), a text with a control
+ * character, one past `BOT_FILE_MAX_BYTES`, a name of a file the person gave that the bot still has
+ * (`files`), in any case or Unicode form, or one file too many of those it has. A file of that name
+ * the bot no longer has as given, or one the person never gave, is replaced: the folder is theirs to
+ * give from. One that can't be read is refused as a name taken: what it holds may still be the person's. With
  * `onlyNew` nothing is ever replaced: whatever has that name there, whoever put it there, stays, and
  * this one is refused with `REFERENCE_THERE`, unless what is there is the very same file and isn't
  * one the bot still has: an add or a removal cut short left it, and only its row is needed.
@@ -383,7 +397,7 @@ export function addReferenceFile(
   files: readonly ReferenceFile[],
   onlyNew = false,
 ): { hash: string; size: number } {
-  if (!isName(name) || !isNewPlainName(name) || !isOwnName(name)) {
+  if (!isGivenName(name)) {
     throw new BotError("invalid", asMessage(REFERENCE_NAME_REFUSED));
   }
   if (hasForbiddenControlCharacter(text))
@@ -423,7 +437,8 @@ function isLeft(folders: Folder[], name: string, text: string): boolean {
     (each) => foldedName(each) === foldedName(name),
   );
   if (there.length === 0) return false;
-  const bytes = there.length === 1 && there[0] === name ? bytesOf(folders, name) : undefined;
+  const alone = there.length === 1 && there[0]!.normalize("NFC") === name;
+  const bytes = alone ? bytesOf(folders, name) : undefined;
   if (bytes !== undefined && Buffer.from(text).equals(bytes)) return true;
   throw new BotError("exists", asMessage(REFERENCE_THERE));
 }
@@ -556,7 +571,7 @@ export function referencesText(
   ].flatMap(({ lead, imported }) => {
     const lines = named
       .filter((file) => (file.imported === true) === imported)
-      .map((file) => `- ${REFERENCES_FOLDER}/${file.name}`);
+      .map(({ name }) => `- ${namedToBot(name, `${REFERENCES_FOLDER}/${name}`)}`);
     return lines.length === 0 ? [] : [{ lead, lines: lines.join("\n") }];
   });
   // What holds for every file is said once, over the first list.

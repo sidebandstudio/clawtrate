@@ -40,16 +40,27 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
 vi.mock("../src/setup/Welcome.tsx", () => ({ Welcome: () => null }));
 vi.mock("../src/AgentLogo.tsx", () => ({ AgentLogo: () => null }));
 vi.mock("../src/Avatar.tsx", () => ({ Creature: () => null }));
-vi.mock("../src/copied.tsx", () => ({
-  useCopied: () => ({ copied: false, copy: async (text: string) => void copied.push(text) }),
-  CopyFace: ({ children }: { children: unknown }) => children,
-}));
+vi.mock("../src/copied.tsx", async () => {
+  const react = await import("react");
+  return {
+    useCopied: () => ({
+      copied: false,
+      copy: async (text: string) => void copied.push(text),
+      said: { words: copyFails && copied.length > 0 ? "Couldn't copy." : "" },
+    }),
+    CopyFace: ({ children }: { children: unknown }) => children,
+    CopySaid: ({ said }: { said: { words: string } }) =>
+      react.createElement("copy-said", null, said.words),
+  };
+});
 vi.mock("../src/CommandText.tsx", async () => {
   const react = await import("react");
   return { CommandText: () => react.createElement("span") };
 });
 /** What a Copy took. */
 let copied: string[] = [];
+/** Whether the computer refuses each copy. */
+let copyFails = false;
 /** Pages the sign-in opened. */
 let opened: string[] = [];
 vi.stubGlobal("window", { open: (url: string) => void opened.push(url) });
@@ -192,6 +203,11 @@ function mount(
     },
     /** What is said as an alert. */
     alerts: () => tree!.root.findAllByProps({ role: "alert" }).map(spoken),
+    /** What the page's Copy link says of its last press. */
+    copyLinkSays: () =>
+      tree!.root
+        .findAllByProps({ className: "fr-page-again" })
+        .flatMap((again) => again.findAllByType("copy-said").map(spoken)),
     /** Every button of the open step, by its words. */
     every: () =>
       tree!.root
@@ -346,6 +362,7 @@ afterEach(async () => {
   for (const page of pages.splice(0)) await page.leave().catch(() => {});
   opened = [];
   copied = [];
+  copyFails = false;
 });
 
 /** A start's answer: on another computer, a device code; here, started. */
@@ -1233,6 +1250,16 @@ describe("a sign-in here whose page may not have opened", () => {
     expect(page.failedLine()).toBe(W.codeRefused);
     await page.press(W.openSignInPage);
     expect(count(page.calls, "signInAgent")).toBe(2);
+  });
+
+  it("#9272: the page's Copy link says when it couldn't copy, and its code can still be pasted", async () => {
+    copyFails = true;
+    const page = await pressed({ link: LINK, takesCode: true }, CLAUDE);
+    await page.give(slow(CLAUDE));
+    expect(page.copyLinkSays()).toEqual([""]);
+    await page.press(W.copyLink);
+    expect(page.copyLinkSays()).toEqual(["Couldn't copy."]);
+    expect(page.asksCode()).toBe(true);
   });
 
   it("#8994: a code nothing waited for says so and can be sent again", async () => {

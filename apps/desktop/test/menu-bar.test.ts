@@ -1,14 +1,16 @@
 import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { lostWords, type LostWords } from "../src/main/lost-words.ts";
 import {
   caughtUp,
   computerMenuTemplate,
   menuBarOf,
+  pausedAndRead,
   quitAsk,
   quitAsker,
   restartQuestion,
+  updateRestartQuestion,
   worksWithoutWindow,
   type Background,
   type QuitDialog,
@@ -471,6 +473,35 @@ describe("quitting while bots also run in the background on this Mac", () => {
     );
   });
 
+  it("#9097: a restart for an update asks about each recording since the press, also in the same chat", () => {
+    const key = "recording engine:here|one";
+    const lost = new Map([[key, "A recording is waiting in Ada's chat."]]);
+    let recording: string | null = "one";
+    const { ask, shown } = quits({ own: null, background: null, lost }, [0, 1, 0]);
+    const press = () =>
+      updateRestartQuestion(
+        () => recording,
+        () => null,
+        ask,
+        ask.losses,
+      );
+    const check = press();
+    // The window or the menu has just asked about this one.
+    expect(check()).toBeUndefined();
+    expect(shown).toEqual([]);
+    recording = "two";
+    expect(check()).toBe("cancel");
+    expect(check()).toBe("again");
+    expect(check()).toBeUndefined();
+    recording = "three";
+    expect(check()).toBe("cancel");
+    expect(shown.map(({ message }) => message)).toEqual(
+      [1, 2, 3].map(() => "A recording is waiting in Ada's chat. Quit and lose it?"),
+    );
+    // The next press names it.
+    expect(press()()).toBeUndefined();
+  });
+
   it("#8067: Move names a waiting recording with an unfinished team and checks again after copying", () => {
     const lost = new Map([
       ['sheet ["here",null,"new-team"]', "a bot team"],
@@ -882,6 +913,39 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(await held).toBe(false);
     expect(await caughtUp([engine("connected", () => new Promise(() => {}))], 1)).toBe(false);
   });
+
+  it("#9097: a restart waits for an engine that cut the connection during a long question, up to its limit", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const pause = vi.fn(async () => true);
+    const started = performance.now();
+    const back = (ms: number) => async () => performance.now() - started >= ms;
+    const after = async (answer: Promise<boolean>) => {
+      await vi.runAllTimersAsync();
+      return [await answer, performance.now() - started];
+    };
+    expect(await after(pausedAndRead(pause, back(12_000), 60_000))).toEqual([true, 12_000]);
+    expect(await after(pausedAndRead(pause, back(Infinity), 60_000))).toEqual([false, 72_000]);
+    // An engine started again meanwhile holds no pause of the last one's.
+    expect(pause.mock.calls.length).toBeGreaterThan(200);
+  });
+
+  it("#9097: an engine that is gone, or doesn't confirm the pause, isn't waited for", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { connection } = initialState;
+    const store = createStore({
+      ...initialState,
+      connection: { ...connection, status: "reconnecting" as const },
+    });
+    const read = vi.fn(() => caughtUp([{ store, readNow: () => null }], 60_000));
+    // No timer runs here: each answer comes at once, as an ordinary quit's does.
+    expect(await read()).toBe(false);
+    expect(await pausedAndRead(async () => undefined, read, 60_000)).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(await pausedAndRead(async () => false, read, 60_000)).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("the menu bar while bots also run in the background on this Mac", () => {
@@ -943,15 +1007,20 @@ describe("the main process's own part of a quit", () => {
 
   it("#4124: every quit asks in one place, and shutting the Mac down asks nothing, even while a quit is held", () => {
     // The shortcut, the Dock, the app's menu and the menu bar's Quit all end in `before-quit`.
-    // Restart to Update and the move to Applications (#5730) ask there too, before they quit, and
-    // on Windows the window as it closes.
-    expect(main.match(/confirmQuit\(/g)).toHaveLength(5);
+    // Restart to Update, the update from the chat (#9097) and the move to Applications (#5730) ask
+    // there too, before they quit, and on Windows the window as it closes.
+    expect(main.match(/confirmQuit\(/g)).toHaveLength(4);
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
-      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(true, edits), askQuit.losses, pageEdits, ), )",
+      "const updateQuestion = () => updateRestartQuestion( () => pageHere()?.recording ?? null, () => thisMac?.state ?? null, confirmQuit, askQuit.losses, pageEdits, askQuit, );",
     );
+    expect(main).toContain("updates.askRestart(id, seen, updateQuestion())");
+    expect(part("const updateMenu = menuUpdates(", "\n  });")).toContain(
+      "question: updateQuestion,",
+    );
+    expect(part("const mac = thisMacUpdate(", "\n    });")).toContain("question: updateQuestion,");
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
     expect(move.replace(/\s+/g, " ")).toContain(
@@ -990,6 +1059,15 @@ describe("the main process's own part of a quit", () => {
       'if (choice === "keep") window?.close();',
     );
     expect(part("const askQuit", "\n});")).toContain('if (choice === "keep") window?.close();');
+  });
+
+  it("#9097: every restart for an update, from the chat, the menu or Settings, waits for a lost connection, and an ordinary quit doesn't", () => {
+    const pause = part("pauseRuns: async (on, startsOnly", "\n    },").replace(/\s+/g, " ");
+    expect(pause).toContain(
+      'pausedAndRead( pause, () => caughtUp([local]), afterQuestion && process.platform === "darwin" ? LINK_BACK_MS : 0, () => afterQuestion === true && askQuit.overtaken(), )',
+    );
+    expect(main.match(/pausedAndRead\(/g)).toHaveLength(1);
+    expect(part("const askQuit", "\n});")).toContain("return caughtUp([");
   });
 
   it("#4760: after an update that installed with no window, an app that was in the Dock stays there, with or without bots here", () => {

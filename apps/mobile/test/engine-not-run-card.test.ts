@@ -12,6 +12,7 @@ import {
   type CatalogModel,
   type ClawtrateState,
   type GatewayAccount,
+  type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { AppState } from "react-native";
@@ -514,6 +515,30 @@ describe("#5258: the used-up card, on iPhone", () => {
     expect(textOf("turn-error-title")).toBe(RUNS_ON_WORDS.nowRunsOn("Ada", OWN));
     expect(drawnIds()).toContain("turn-error-retry");
     expect(drawnIds()).not.toContain("turn-error-move");
+  });
+
+  it("#9372: Move on a used-up plan says it ends the other chats' messages that wait to be tried again, and not this chat's", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    const waits = (keys: (state: ClawtrateState) => string[]) => (state: ClawtrateState) => ({
+      ...subscriptions({ until: UNTIL })(state),
+      tasksByBot: {
+        ada: keys(state).map((key) => ({ key, waitsForReset: true }) as Task),
+      },
+    });
+    const here = (state: ClawtrateState) => Object.keys(state.transcripts);
+    await drawn(
+      true,
+      undefined,
+      limited("work"),
+      waits((state) => [...here(state), "other"]),
+    );
+    expect(textOf("turn-error-move-ends")).toBe(
+      "Another chat has a message waiting to be tried again. It won't be tried after this change.",
+    );
+    await act(async () => view?.unmount());
+    await drawn(true, undefined, limited("work"), waits(here));
+    expect(drawnIds()).not.toContain("turn-error-move-ends");
   });
 
   it("#8891: Move to a plan that doesn't list the bot's model says which one it uses there, and sends that one", async () => {

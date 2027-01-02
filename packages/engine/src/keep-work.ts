@@ -26,6 +26,7 @@ import {
   MOVE_NOT_LINKED,
   MOVE_NOT_TAKEN,
   MOVE_NO_ASK_FIRST,
+  MOVE_NO_GIVEN_NAMES,
   MOVE_NO_LIMITS,
   MOVE_NO_ROUTINE_FILES,
   MOVE_NO_SKIP,
@@ -111,6 +112,10 @@ export function moveWords(here = "the engine's computer", there = `the computer 
     [
       MOVE_NO_ROUTINE_FILES,
       `The Clawtrate engine on ${there} can't take a file this bot's routine needs.`,
+    ],
+    [
+      MOVE_NO_GIVEN_NAMES,
+      `The Clawtrate engine on ${there} can't keep the name of a file you gave that bot, so the bot stays on ${here}.`,
     ],
     [MOVE_NO_SKIP, `The Clawtrate engine on ${there} can't keep the skipped run.`],
     [MOVE_UPDATE_THERE, `The Clawtrate engine on ${there} can't confirm the earlier move.`],

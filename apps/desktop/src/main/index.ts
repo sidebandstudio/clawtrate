@@ -23,11 +23,13 @@ import {
   NOT_OPEN_IN_VIEW,
   OPEN_LINK,
   PendingSaves,
+  RECORDING_DRAFT,
   type WorkFilePlace,
 } from "@clawtrate/core";
 import {
   app,
   autoUpdater,
+  BaseWindow,
   BrowserWindow,
   clipboard,
   dialog,
@@ -66,6 +68,7 @@ import {
   openPermission,
 } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
+import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
@@ -89,6 +92,7 @@ import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
 import { CHAT_UPDATES, observeUpdates } from "./chat-updates.ts";
+import { menuUpdates } from "./update-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -115,7 +119,13 @@ import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
 import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
-import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
+import {
+  engineBusy,
+  idleInstallHold,
+  idleInstallQuit,
+  restartHeld,
+} from "./update/idle-install.ts";
+import type { ThisMacUpdater } from "./update/this-mac.ts";
 import { noRoomWords, updateShortfall } from "./update/windows-room.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -166,10 +176,12 @@ import {
   backgroundBots,
   caughtUp,
   menuBarOf,
+  pausedAndRead,
   quitAsker,
   restartQuestion,
   type PageEdits,
   type QuitDialog,
+  updateRestartQuestion,
   waitingUpdates,
   worksWithoutWindow,
 } from "./menu-bar.ts";
@@ -403,6 +415,8 @@ const callChecks = new AbortController();
 let endingSession = false;
 /** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
 const goes = new AbortController();
+/** Dismiss a menu sheet before Quit asks its own question, even if that quit is cancelled. */
+let menuQuit = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
 /** The Dock's number while no window counts it (macOS alone: elsewhere it is on a window). */
 let dock: DockCount | undefined;
@@ -448,6 +462,8 @@ let committedPage: {
   edits?: PageEdits;
   /** The words of it that a quit loses, by the keys the page holds them under (`lostWords`). */
   lost: string[];
+  /** What its waiting recording goes by, another for each, and null while none waits. */
+  recording: string | null;
 } | null = null;
 /**
  * Documents each web contents' top frame has committed: a page that reloaded or was replaced is a
@@ -477,7 +493,7 @@ function trackPage(contents: WebContents): void {
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = {
         ...{ contents, frame: contents.mainFrame },
-        ...{ computerKeys: false, unsent: false, lost: [] },
+        ...{ computerKeys: false, unsent: false, lost: [], recording: null },
       };
     else if (committedPage?.contents === contents) committedPage = null;
   });
@@ -485,6 +501,7 @@ function trackPage(contents: WebContents): void {
     // What only it held has gone with it: a quit asks nothing about that.
     if (committedPage?.contents === contents) {
       committedPage.lost = [];
+      committedPage.recording = null;
       committedPage.entries = 0;
       delete committedPage.edits;
     }
@@ -949,6 +966,8 @@ let sessionAsked = false;
 let restarting = 0;
 /** What the updater holds in the engine now, if anything: the runs, or answers to bots as well. */
 let updateHolds: "runs" | "answers" | undefined;
+/** How long a restart for an update waits for a connection its question lost. */
+const LINK_BACK_MS = 30_000;
 // An engine starts no run while the Windows session ends: each would only be cut off. A question
 // that is up goes, answered with Cancel. A quit still asks, as the person may keep the session.
 const sessionMayEnd = () => {
@@ -1628,6 +1647,55 @@ async function startInterface(): Promise<void> {
     if (atOnce === true) typed.now();
     else typed.written();
   });
+  const updateQuestion = () =>
+    updateRestartQuestion(
+      () => pageHere()?.recording ?? null,
+      () => thisMac?.state ?? null,
+      confirmQuit,
+      askQuit.losses,
+      pageEdits,
+      askQuit,
+    );
+  let saver = false;
+  let locked = false;
+  const updateMenu = menuUpdates({
+    signal: () => AbortSignal.any([goes.signal, menuQuit.signal]),
+    inFront: () => isInFront() && !locked && !saver,
+    service: () => (started ? updates : null),
+    async show(options) {
+      if (quitting || endingSession || options.signal?.aborted) return options.cancelId ?? 0;
+      const over = window && !window.isDestroyed() && !putAway ? window : null;
+      if (over?.isVisible() && !over.isMinimized())
+        return (await dialog.showMessageBox(over, options)).response;
+      // On macOS an unparented message box blocks even with the promise API, and ignores
+      // cancellation. Give the sheet a temporary native parent without opening a page.
+      const parent = new BaseWindow({
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        width: 1,
+        height: 1,
+        show: false,
+      });
+      try {
+        parent.showInactive();
+        return (await dialog.showMessageBox(parent, options)).response;
+      } finally {
+        if (!parent.isDestroyed()) parent.destroy();
+      }
+    },
+    open: (url) => openExternally(url, (page) => shell.openExternal(page)),
+    question: updateQuestion,
+    send(id) {
+      if (!window || window.isDestroyed()) return "closed";
+      const page = appWindow();
+      page?.webContents.send("clawtrate:update:warning", id);
+      return !!page;
+    },
+  });
+  ipcMain.on("clawtrate:update:warning-answer", (event, id: unknown, words: unknown) => {
+    if (fromAppPage(event)) updateMenu.answered(id, words);
+  });
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
@@ -1654,6 +1722,7 @@ async function startInterface(): Promise<void> {
         window.webContents.send("clawtrate:menu-undo");
       else focused?.undo();
     },
+    () => void updateMenu.check(),
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
   if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
@@ -1740,16 +1809,7 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) => {
-      const restart = updates.askRestart(
-        id,
-        seen,
-        restartQuestion(
-          () => thisMac?.state ?? null,
-          (edits) => confirmQuit(true, edits),
-          askQuit.losses,
-          pageEdits,
-        ),
-      );
+      const restart = updates.askRestart(id, seen, updateQuestion());
       if (process.platform !== "win32") return restart;
       restarting += 1;
       return restart.finally(() => (restarting -= 1));
@@ -1821,6 +1881,7 @@ async function startInterface(): Promise<void> {
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
   let onFeedRead: (() => void) | undefined;
+  let thisMacUpdates: ThisMacUpdater | undefined;
   const important =
     process.platform === "darwin" && app.isPackaged
       ? loadImportantFree(process.resourcesPath)
@@ -1834,16 +1895,22 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it. The restart has asked.
     ...(process.platform === "win32" && { quitAfterLaunch: quitNow }),
-    pauseRuns: async (on, startsOnly, holdsAnswers) => {
+    pauseRuns: async (on, startsOnly, holdsAnswers, afterQuestion) => {
       const heldAnswers = updateHolds === "answers";
       updateHolds = on ? (holdsAnswers ? "answers" : "runs") : undefined;
       // The end of the Windows session paused them too, until the person keeps it. It holds no answers.
       if (!on && sessionAsked) return heldAnswers ? engineProcess?.pauseRuns(true) : undefined;
-      const confirmed = await engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
-      if (confirmed === false) return false;
+      const pause = async () => engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
+      if (!on || !thisMac || !engine || !(startsOnly || holdsAnswers)) return pause();
       // Include runs which began just before the pause, even while the dialog blocked main, and
-      // answers taken just before they were held.
-      if (on && thisMac && engine && (startsOnly || holdsAnswers)) return caughtUp([engine.local]);
+      // answers taken just before they were held. Only on a Mac does the question block main.
+      const { local } = engine;
+      return pausedAndRead(
+        pause,
+        () => caughtUp([local]),
+        afterQuestion && process.platform === "darwin" ? LINK_BACK_MS : 0,
+        () => afterQuestion === true && askQuit.overtaken(),
+      );
     },
     ...(process.platform === "darwin" && {
       asksPassword,
@@ -1858,6 +1925,7 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
       if (onFeedRead) queueMicrotask(onFeedRead);
+      thisMacUpdates?.changed();
     },
   });
   const { runningTrack } = updates.get();
@@ -1911,10 +1979,60 @@ async function startInterface(): Promise<void> {
       void list.check().catch(() => {});
     };
     onFeedRead();
+    if (process.platform !== "darwin") return;
+    const [{ thisMacUpdate }, { thisMacNotes }] = await Promise.all([
+      import("./update/this-mac.ts"),
+      import("./update/this-mac-note.ts"),
+    ]);
+    if (quitting) return;
+    const mac = thisMacUpdate({
+      updates,
+      rows: list.read,
+      clients: engine!.homeClients,
+      own: () => thisMac?.state ?? null,
+      busy: () =>
+        (thisMac !== null && engineBusy(thisMac.state)) ||
+        engine!.setup.by !== null ||
+        sendsGoing.any() ||
+        calling?.going() === true,
+      question: updateQuestion,
+      overtaken: askQuit.overtaken,
+      notes: thisMacNotes(userDir),
+      open: (url) => openExternally(url, (page) => shell.openExternal(page)),
+      changed(now) {
+        if (!window || window.isDestroyed()) return;
+        const sender = window.webContents;
+        if (fromAppPage({ sender, senderFrame: sender.mainFrame }))
+          sender.send("clawtrate:update:this-mac-changed", now);
+      },
+    });
+    app.once("will-quit", mac.close);
+    for (const [name, answer] of [
+      ["get", mac.get],
+      ["update", mac.update],
+      ["stop", mac.stop],
+      ["seen", mac.seen],
+      ["download-page", mac.openDownloadPage],
+    ] as const)
+      ipcMain.handle(`clawtrate:update:this-mac:${name}`, (event, id: unknown, how: unknown) =>
+        fromAppPage(event) ? answer(id, how) : null,
+      );
+    // Many changes of the bots' state in a row are one look.
+    let looks = false;
+    const look = () => {
+      if (looks) return;
+      looks = true;
+      setImmediate(() => {
+        looks = false;
+        mac.changed();
+      });
+    };
+    client.store.subscribe(look);
+    thisMac?.store.subscribe(look);
+    await mac.open();
+    thisMacUpdates = mac;
   });
-  let saver = false;
   if (process.platform === "darwin") {
-    let locked = false;
     powerMonitor.on("lock-screen", () => (locked = true));
     powerMonitor.on("unlock-screen", () => (locked = false));
     const saverOn = systemPreferences.subscribeNotification(
@@ -1944,6 +2062,7 @@ async function startInterface(): Promise<void> {
     });
     updates.installWhenIdle(
       async () =>
+        thisMacUpdates?.busy() !== true &&
         idleInstallHold({
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
@@ -2515,7 +2634,11 @@ async function startInterface(): Promise<void> {
             : [],
       };
       committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
+      const waiting = () => committedPage?.lost.find((key) => key.startsWith(RECORDING_DRAFT));
+      const before = waiting();
       committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
+      // Its key is its chat's: a later one there has the same once this one is gone.
+      if (waiting() !== before) committedPage.recording = waiting() ? randomUUID() : null;
     },
   );
   // This only leaves a real key with the focused page. It cannot send input by itself.
@@ -3034,10 +3157,12 @@ const SAVE_CLEANUP_MS = 500;
 /** The longest a quit waits for a machine's forward to close. */
 const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
+  menuQuit.abort();
   if (!quitting) {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
+      menuQuit = new AbortController();
       stayOpen(choice);
       return;
     }

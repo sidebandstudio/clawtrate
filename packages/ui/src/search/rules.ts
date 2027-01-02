@@ -68,10 +68,10 @@ export const SEARCH_WORDS = {
   /** With several computers, whose bots and chats are found by name everywhere (#7325). */
   onlyOn: (on: string, sources = "messages and files") => `Only ${sources} on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
-  /** On the engine, which can't search routines yet (`asksRoutines`). */
-  placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
   /** On an engine that keeps apps. */
-  placeholderWithApps: "Search bots, apps, tasks, messages, files, links and settings",
+  placeholderWithApps: "Search bots, apps, tasks, messages, files, links, routines and settings",
+  routinesFailed: "Couldn't load routines.",
+  routinesStale: "Couldn't refresh routines. Showing the ones loaded before.",
   botsStale: "Couldn't load the gateway's bots. Showing the bots loaded before.",
   /** On the engine, the machine whose bots couldn't be loaded. */
   botsStaleOn: (on: string) => `Couldn't load the bots on ${on}. Showing the ones loaded before.`,
@@ -119,9 +119,9 @@ export const SEARCH_WORDS = {
 } as const;
 
 /**
- * Whether a search asks for routines: not on the engine, which can't search them yet, so there
- * it has no request, group, retry or words of its own (#2523). Told by the connection alone,
- * never by a refusal. A routine's messages in a task are still found among the messages.
+ * Whether a search asks for routines: not on the engine, whose list of them is held here and
+ * matched by name as bots and tasks are, with no request or retry of its own (#9333). Told by the
+ * connection alone. A routine's messages in a task are still found among the messages.
  */
 export const asksRoutines = (connection: { engine?: true | undefined }) =>
   connection.engine !== true;

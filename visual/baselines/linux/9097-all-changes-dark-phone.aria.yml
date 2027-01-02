@@ -1,0 +1,22 @@
+- dialog "An update is ready":
+  - heading "An update is ready" [level=2]
+  - paragraph: Clawtrate 0.2.0
+  - text: This Mac App and engine
+  - status:
+    - paragraph: Clawtrate restarts once Otto and Pip finish.
+  - region "What's new":
+    - heading "What's new" [level=3]
+    - list:
+      - listitem: Update this Mac's app and engine together from the chat
+      - listitem: Your draft and its selection are back after a restart
+      - listitem: Search finds a bot's files by their words
+    - group:
+      - text: All 6 changes
+      - list:
+        - listitem: Update this Mac's app and engine together from the chat
+        - listitem: Your draft and its selection are back after a restart
+        - listitem: Search finds a bot's files by their words
+        - listitem: Routines show when they ran last
+        - listitem: Long chats open faster
+        - listitem: Pictures a bot makes open full size
+  - button "Update"

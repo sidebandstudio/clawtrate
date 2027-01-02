@@ -1862,7 +1862,7 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       readBot(botsRoot, botId);
-      const name = payloadText(payload, "name");
+      const name = payloadText(payload, "name").normalize("NFC");
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
       const text = payloadText(payload, "text");
       const onlyNew = payload.onlyNew === true;

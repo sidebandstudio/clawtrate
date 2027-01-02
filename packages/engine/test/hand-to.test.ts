@@ -396,6 +396,50 @@ describe("a person's message handed to another bot (#4324)", () => {
     });
   });
 
+  it.each(["queued.cancel", "queued.take-back"])(
+    "#9447: %s of it before its run began tells the task it came from that it stopped",
+    (kind) => {
+      const e = handing();
+      const { boTask } = e.hand();
+      const messageId = e.record().snapshot(boTask).messages[0]!.id;
+      expect(told(e.ok(kind, { messageId }).events)).toEqual([
+        { taskId: boTask, targetState: "open", targetEnd: "stopped" },
+      ]);
+      expect(e.record().snapshot(e.taskId).messages[0]?.handedTo).toMatchObject({ end: "stopped" });
+      // The person's next message there is that task's own: taken back, it tells nothing here.
+      e.ok("message.send", { taskId: boTask, text: "And bed 4?" });
+      const own = e.record().snapshot(boTask).messages.at(-1)!.id;
+      expect(told(e.ok(kind, { messageId: own }).events)).toEqual([]);
+    },
+  );
+
+  it("#9447: deleting the other bot before its run began tells the task it came from that it stopped", () => {
+    const e = handing();
+    const { boTask } = e.hand();
+    const removed = e.ok("bot.remove", { botId: "bo", stopWork: true });
+    expect(told(removed.events)).toEqual([
+      { taskId: boTask, targetState: "open", targetEnd: "stopped" },
+    ]);
+    expect(e.record().snapshot(e.taskId).messages[0]?.handedTo).toMatchObject({ end: "stopped" });
+  });
+
+  it("#9447: a run that fails on a plan's limit stays failed once its message is sent again at the reset", () => {
+    clockAt(1000);
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, null, "failed");
+    e.ok("message.at-reset", { taskId: boTask, turnId });
+    const handed = () => e.record().snapshot(e.taskId).messages[0]?.handedTo;
+    expect(handed()).not.toHaveProperty("end");
+    vi.setSystemTime(50_000);
+    const payload = { turnId };
+    const command = { id: randomUUID(), kind: "message.at-reset.send", payload, at: 50_000 };
+    expect(told(e.record().commit(command).events)).toEqual([
+      { taskId: boTask, targetState: "open", targetEnd: "failed" },
+    ]);
+    expect(handed()).toMatchObject({ end: "failed" });
+  });
+
   it("#4324: a retry of its run after a usage limit sends its answer back", async () => {
     const e = handing();
     const { boTask, turnId } = e.hand();

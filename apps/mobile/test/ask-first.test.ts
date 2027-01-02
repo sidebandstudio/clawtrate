@@ -287,6 +287,15 @@ describe("#5080: Ask first for running programs and the web, on iPhone", () => {
     );
   });
 
+  it("#9372: with Ask before changes off, Rules doesn't say that a bot with a rule to ask first never asks", async () => {
+    const allowed = [{ kind: "tool", tool: "Read" }];
+    await rules({ ...PIP, allowed } as Bot);
+    expect(textOf(view!.root)).not.toContain("Pip never asks");
+    expect(textOf(view!.root)).toContain(
+      "Ask before changes is off for Pip. A rule can still make it ask.",
+    );
+  });
+
   it("#5080: while Pip may change any file, programs and the web on Ask first are bypassable, and Rules says what makes them hold and that only you answer", async () => {
     const allowed = [{ kind: "tool", tool: "WebSearch" }];
     const askStatus = { shell: "bypassable", web: "bypassable" };

@@ -81,9 +81,9 @@ export type Attached = {
   /**
    * Run a pick for a draft. `picking` is true until it ends, also once the chat was left: a picker
    * closes before iOS has handed over its photos, which takes a while for many of them or for one
-   * still in iCloud.
+   * still in iCloud. `at` gives the draft they are for now: a new task's moves when its bot changes.
    */
-  pick<T>(draft: string, run: () => Promise<T>): Promise<T>;
+  pick<T>(draft: string, run: (at: () => string) => Promise<T>): Promise<T>;
   picking(draft: string): boolean;
   /** Take one away; the app's copy goes with it. */
   remove(draft: string, key: string): void;
@@ -194,7 +194,7 @@ export function createAttached(
   /** Each send's files, by draft, until the engine has them or they are back in the box. */
   const going = new Set<{ draft: string; chips: readonly Chip[]; read: Promise<void> }>();
   /** The draft of each pick under way. */
-  const picks: string[] = [];
+  const picks: { draft: string }[] = [];
   // Nothing is saved until the kept drafts are read, and what they kept is back (`restore`).
   let restored = false;
   const listeners = new Set<() => void>();
@@ -283,14 +283,18 @@ export function createAttached(
     }
   };
 
+  const picking = (draft: string) => picks.some((pick) => pick.draft === draft);
+
   options?.drafts.bindFiles({
     boxes: drafts,
+    picking,
     get restored() {
       return restored;
     },
     move(from, to, keep) {
+      for (const pick of picks) if (pick.draft === from) pick.draft = to;
       const moving = get(from);
-      if (!moving.length) return;
+      if (!moving.length) return notify();
       drafts.delete(from);
       drafts.set(
         to,
@@ -373,16 +377,17 @@ export function createAttached(
       return fresh.length - kept.length;
     },
     pick: async (draft, run) => {
-      picks.push(draft);
+      const pick = { draft };
+      picks.push(pick);
       notify();
       try {
-        return await run();
+        return await run(() => pick.draft);
       } finally {
-        picks.splice(picks.indexOf(draft), 1);
+        picks.splice(picks.indexOf(pick), 1);
         notify();
       }
     },
-    picking: (draft) => picks.includes(draft),
+    picking,
     remove: (draft, key) => {
       const chips = get(draft);
       const gone = chips.find((each) => each.key === key);

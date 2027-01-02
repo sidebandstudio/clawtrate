@@ -411,6 +411,31 @@ test.describe("a picture's menu", () => {
     await expect(saved).toHaveCount(0);
   });
 
+  test("#9364: where a copy was saved waits for a menu that was opened meanwhile", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await page.evaluate(() => {
+      const draw = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (...args) {
+        (window as unknown as { letGo: () => void }).letGo = () => draw.apply(this, args);
+      };
+    });
+    await picture(page, MINE).click({ button: "right" });
+    await item(page, MINE, "Open in default app").click();
+    await picture(page, MINE).click({ button: "right" });
+    await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+    await expect(page.getByText("Saved in Downloads", { exact: true })).not.toHaveCount(0);
+    await expect(page.getByTestId("picture-saved")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("picture-saved")).toBeVisible();
+
+    await picture(page, MINE).click({ button: "right" });
+    await item(page, MINE, "Open").click();
+    await expect(viewer(page, MINE)).toBeVisible();
+  });
+
   test("#8088: Show in Finder stays inside the enlarged picture and returns focus to More", async ({
     page,
   }) => {

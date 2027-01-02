@@ -121,6 +121,21 @@ export function withThreadLinks(words: string, threads: readonly LinkedThread[])
   return said ? `${said}\n\n${links.join(" ")}` : links.join(" ");
 }
 
+/** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
+const LINK = String.raw`\[[^[\]\\\r\n]*\]\([^()\s]+\)`;
+const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
+
+/**
+ * A message's words as they were before `withThreadLinks`: only a last run of links goes, each to
+ * one of `keys`, the threads the message links, so a link pasted into the words stays in them.
+ */
+export function withoutThreadLinks(text: string, keys: readonly string[]): string {
+  const tail = LINKS_AFTER.exec(text);
+  const links = tail?.[1]!.match(new RegExp(LINK, "g")) ?? [];
+  const chips = links.every((each) => keys.includes(parseThreadLinkMarkdown(each)?.link.key ?? ""));
+  return tail && chips ? text.slice(0, tail.index) : text;
+}
+
 /** The drag data a thread's row carries: its Markdown link, which `parseThreadLinkMarkdown` reads. */
 export const THREAD_DRAG_TYPE = "application/x-clawtrate-thread";
 

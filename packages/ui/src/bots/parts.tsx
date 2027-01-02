@@ -200,10 +200,11 @@ export function CommandBlock({
 
 /** A code to type on the provider's page: large, mono, read in parts. */
 export function CodeBlock({ code }: { code: string }) {
+  const codeRef = useRef<HTMLElement>(null);
   return (
     <div className="b-code" role="group" aria-label={`Code ${code.replace(/-/g, " ")}`}>
-      <code>{code}</code>
-      <CopyValue value={code} label="Copy code" />
+      <code ref={codeRef}>{code}</code>
+      <CopyValue value={code} label="Copy code" shown={codeRef} />
     </div>
   );
 }

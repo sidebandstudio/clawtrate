@@ -330,7 +330,7 @@ describe("the rail's structure", () => {
     storage.clear();
     const { address } = await engine([]);
     const me = await peer(address);
-    const names = ["Ada", "Bram", "Cleo", "Dov"];
+    const names = ["Ada", "Bram", "Cleo", "Dov’s helper"];
     const ids: string[] = [];
     for (const name of names) ids.push(await bot(me, name));
     await until(me.client, (state) => state.bots.length === names.length);
@@ -354,14 +354,19 @@ describe("the rail's structure", () => {
     expect(taskBlock(tree)).toBeDefined();
     expect(byClass(tree.root, "rail-all-bots")).toHaveLength(0);
     const filter = tree.root.findAllByProps({ "aria-label": "Filter bots" })[0]!;
-    await act(async () => {
-      (filter.props.onChange as (event: unknown) => void)({ currentTarget: { value: "ev" } });
-    });
     const shown = () =>
       tree.root
         .findAllByProps({ "aria-label": "Bot list" })[0]!
         .findAll((node) => node.type === "button" && node.props["data-testid"] === "bot")
         .map((node) => node.props["data-bot"]);
+    // Either kind of apostrophe (#9396).
+    await act(async () => {
+      (filter.props.onChange as (event: unknown) => void)({ currentTarget: { value: "dov's" } });
+    });
+    expect(shown()).toEqual([ids[3]]);
+    await act(async () => {
+      (filter.props.onChange as (event: unknown) => void)({ currentTarget: { value: "ev" } });
+    });
     expect(taskBlock(tree)).toBeUndefined();
     expect(shown()).toEqual([eveId]);
 

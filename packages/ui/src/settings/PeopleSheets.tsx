@@ -22,7 +22,7 @@ import {
 import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { CopyFace, useCopied } from "../copied.tsx";
+import { CopyFace, CopySaid, useCopied } from "../copied.tsx";
 import { askedAgain, KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
 import { atStart } from "../format.ts";
 import { CheckIcon } from "../icons.tsx";
@@ -496,7 +496,7 @@ export function InviteSheet({
 }
 
 function CopyCode({ link }: { link: string }) {
-  const { copied, copy } = useCopied();
+  const { copied, said, copy } = useCopied();
   return (
     <>
       <button
@@ -508,9 +508,7 @@ function CopyCode({ link }: { link: string }) {
       >
         <CopyFace copied={copied}>{W.copy}</CopyFace>
       </button>
-      <span className="visually-hidden" role="status" aria-live="polite">
-        {copied ? W.copied : ""}
-      </span>
+      <CopySaid said={said} />
     </>
   );
 }

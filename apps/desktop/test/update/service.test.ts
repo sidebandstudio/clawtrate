@@ -1332,6 +1332,7 @@ it("F-231: one explicit Restart records the attempt before one stand-in handoff 
       from: "1.0.0",
       track: "stable",
       running: version === "invalid" ? null : version,
+      time: expect.any(String),
       // This run never reached will-quit after the handoff.
       ...(kind !== "target-running" && { quit: "not-finished" }),
     });
@@ -2483,6 +2484,7 @@ it("records a quit that finished after a handoff, and the next start tells it fr
   expect((await start()).get().lastAttempt).not.toHaveProperty("quitMs");
   // An update that took says nothing about the quit.
   expect((await start({ version: "1.1.0" })).get().lastAttempt).toEqual({
+    time: expect.any(String),
     kind: "target-running",
     target: "1.1.0",
     from: "1.0.0",
@@ -2576,6 +2578,7 @@ it("says nothing about a quit for an attempt written by a build that didn't reco
     }),
   );
   expect((await start()).get().lastAttempt).toEqual({
+    time: expect.any(String),
     kind: "old-version-running",
     target: "1.1.0",
     from: "1.0.0",

@@ -21,6 +21,8 @@ import {
   createStore,
   gatewayStamp,
   refusedNewMessages,
+  reviewedAppsOf,
+  sameApps,
   sameStamp,
   type ArchivedList,
   type ArchivedTask,
@@ -30,6 +32,7 @@ import {
   type GatewayStamp,
   type Store,
   type Task,
+  type UnsavedApps,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -834,7 +837,7 @@ export function useHostedTaskActions({
   const remove = async (
     original: HeldTask,
     at: GatewayStamp,
-    retry?: { failure: unknown; reviewedApps: number | undefined },
+    retry?: { failure: unknown; apps: UnsavedApps },
   ): Promise<void> => {
     const pending = (asked.current += 1);
     const { key } = original;
@@ -848,7 +851,7 @@ export function useHostedTaskActions({
     });
     const waiting = await Promise.race([waitingIn(key, at).catch(() => null), late]);
     clearTimeout(timer);
-    const reviewedApps = waiting?.unsavedApps;
+    const apps: UnsavedApps = waiting ?? {};
     if (pending !== asked.current) {
       if (retry) throw retry.failure;
       return;
@@ -863,7 +866,7 @@ export function useHostedTaskActions({
       bot.name,
       held.active,
       engineMachine(state.connection),
-      reviewedApps,
+      apps.unsavedApps,
       task.cantWrite === true,
     );
     if (state.connection.apps && (!waiting || waiting.older))
@@ -873,8 +876,7 @@ export function useHostedTaskActions({
     if (retry) {
       if (refusedNewMessages(retry.failure))
         question.body.unshift(refusalWords(retry.failure, redact));
-      else if (reviewedApps && reviewedApps !== retry.reviewedApps)
-        question.body.unshift(APPS_CHANGED);
+      else if (apps.unsavedApps && !sameApps(retry.apps, apps)) question.body.unshift(APPS_CHANGED);
       else throw retry.failure;
     }
     ask(
@@ -894,7 +896,7 @@ export function useHostedTaskActions({
               key: task.key,
               stamp: at,
               ...read,
-              ...(reviewedApps && { reviewedApps }),
+              ...reviewedAppsOf(apps),
             });
           } catch (failure) {
             if (!engine || ticket !== asked.current) throw failure;
@@ -902,7 +904,7 @@ export function useHostedTaskActions({
               if (refusedNewMessages(failure)) return;
               throw failure;
             }
-            return remove(held, at, { failure, reviewedApps });
+            return remove(held, at, { failure, apps });
           } finally {
             marked(task.key, false);
           }
@@ -911,16 +913,15 @@ export function useHostedTaskActions({
           await drafts.ready;
           // The key is another session's now: its words and its chat are that one's, and stay.
           if (replacedSince(held, listedNow())) return;
-          // Its draft, the words held from it, its question cards' answers and its chosen files,
+          // Its draft, the words held from it, its question cards' answers, its quotes and its files,
           // on the gateway it was deleted from, go with it.
           const kept = { drafts, questions, attached };
-          const place = draftKey(at, task.key);
           // A draft the store didn't let go of is said, tried once more, then offered again; its
           // line stays when the deleted task's chat closes. Once the key is another session's, the
           // words kept there are that one's, and nothing goes.
           const clear = async () => {
             if (replacedSince(held, listedNow())) return true;
-            return forgetDeletedTask(kept, place).then(
+            return forgetDeletedTask(kept, at, task.key).then(
               () => true,
               () => false,
             );
