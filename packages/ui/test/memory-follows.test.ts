@@ -5,12 +5,14 @@ import {
   type BotTeam,
   type BridgeCommand,
   type ClawtrateBridge,
+  type MemoryItems,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { EngineMemory } from "../src/memory/EngineMemory.tsx";
+import { noteMemoryChanged } from "../src/memory/memory-changes.ts";
 import { AboutYouPage } from "../src/settings/AboutYouPage.tsx";
 import {
   act,
@@ -204,3 +206,109 @@ it("#8114: Stop sharing a missing note asks the engine this window shows, and it
   expect(stops).toEqual([{ type: "unshareMemoryItem", ...share, stamp: gatewayStamp(connection) }]);
   await waitUntil(() => stop() === undefined, "the list without it");
 });
+
+it.each([
+  { kept: true, then: "the keyboard goes to its Stop sharing" },
+  { kept: false, then: "without its sharing it is said once" },
+])(
+  "#9506: a list asked for before Undo and answered with it isn't the note's return: $then",
+  async ({ kept }) => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada");
+    const real = bridgeFor(me);
+    await real.invoke({
+      type: "addMemoryItem",
+      ...{
+        botId,
+        scope: "bot",
+        text: "Likes tea.",
+        stamp: gatewayStamp(me.client.state.connection),
+      },
+    });
+    const team: BotTeam = {
+      id: "homes",
+      name: "Homes",
+      goal: null,
+      leadBotId: botId,
+      example: null,
+      revision: 1,
+      route: "lead",
+      chatKey: null,
+      members: [{ botId, role: "" }],
+    };
+    const state = { ...real.getState(), botTeams: [team] };
+    let forgotten = false;
+    let back = false;
+    let hold: Promise<void> | null = null;
+    const lists: string[][] = [];
+    const bridge = {
+      ...real,
+      getState: () => state,
+      subscribe: () => nothing,
+      invoke: async (command: BridgeCommand) => {
+        const held = hold;
+        const answer = await real.invoke(command);
+        if (command.type === "removeMemoryItem") forgotten = true;
+        if (command.type === "putMemoryItemBack") back = true;
+        if (command.type !== "listMemoryItems") return answer;
+        const list = answer as MemoryItems;
+        const sharedWith = kept || !forgotten ? [team.id] : [];
+        await held;
+        lists.push(list.items.map((item) => item.text));
+        return { ...list, items: list.items.map((item) => ({ ...item, sharedWith })) };
+      },
+    } as unknown as ClawtrateBridge;
+    const said: string[] = [];
+    const announce = (words: string) => void said.push(words);
+    const focused: unknown[] = [];
+    let tree!: Renderer;
+    await act(async () => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(EngineMemory, {
+            ...{ botId, connection: state.connection, visible: true, name: "Ada" },
+            ...{ missingFolder: undefined, announce, onBack: nothing },
+          }),
+        }),
+        {
+          createNodeMock: ({ props }: { props: Record<string, unknown> }) => ({
+            contains: () => false,
+            focus: () => void focused.push(props["aria-label"]),
+          }),
+        },
+      );
+    });
+    onTestFinished(() => act(() => tree.unmount()));
+    const button = (name: string) =>
+      tree.root.findAll((node) => node.type === "button" && textOf(node) === name)[0];
+    const press = (name: string) => (button(name)!.props.onClick as (event: unknown) => void)({});
+    await waitUntil(() => button("Forget") !== undefined, "the note");
+    await act(async () => press("Forget"));
+    await waitUntil(
+      () => button("Forget") === undefined && !!button("Undo"),
+      "the list without it",
+    );
+    said.length = 0;
+    focused.length = 0;
+    // News of a change asks for the list again. Its answer comes in with the one to Undo, before
+    // the page is drawn again.
+    const before = lists.length;
+    const late = Promise.withResolvers<void>();
+    hold = late.promise;
+    await act(async () => noteMemoryChanged());
+    hold = null;
+    await act(async () => {
+      late.resolve();
+      await vi.waitFor(() => expect(lists.length).toBe(before + 1));
+      press("Undo");
+      await vi.waitFor(() => expect(back).toBe(true));
+      await new Promise((next) => setTimeout(next));
+    });
+    await waitUntil(() => button("Forget") !== undefined, "the note again");
+    expect(lists.slice(before)).toEqual([[], ["Likes tea."]]);
+    expect(focused).toEqual(kept ? ["Shared with Homes. Stop sharing"] : []);
+    expect(said).toEqual(kept ? [] : ["Memory saved"]);
+  },
+);
